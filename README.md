@@ -4,8 +4,10 @@ This project converts a Jupyter notebook for people counting and tracking into o
 
 ## Files Overview
 
-- `people_counter.py` - Main script with line-based counting functionality
-- `people_tracker.py` - Simplified script for tracking people without counting
+- `streamlit_app.py` - **Streamlit GUI application** (recommended)
+- `run_app.py` - Simple script to launch the Streamlit app
+- `people_counter.py` - Command-line script with line-based counting functionality
+- `people_tracker.py` - Command-line script for tracking people without counting
 - `utils.py` - Utility functions for drawing and video processing
 - `config.py` - Configuration file for easy parameter adjustment
 - `requirements.txt` - Python dependencies
@@ -23,27 +25,44 @@ pip install -r requirements.txt
 
 ## Usage
 
-### People Counter (with counting lines)
+### 🌟 Streamlit GUI App (Recommended)
+
+**Easy way to run the app:**
+```bash
+python run_app.py
+```
+
+**Or manually:**
+```bash
+streamlit run streamlit_app.py
+```
+
+**Features:**
+- 📹 **Video Upload**: Drag & drop video files
+- ⚙️ **Real-time Configuration**: Adjust parameters in the sidebar
+- 🎯 **Two Modes**: People Counter (with counting lines) or People Tracker (tracking only)
+- 📊 **Live Results**: See processing progress and results
+- 🎬 **Preview Frames**: View sample processed frames
+- 📥 **Download**: Get the processed video with annotations
+- 🎨 **Modern UI**: Clean, responsive interface
+
+### Command Line Scripts
+
+**People Counter (with counting lines):**
 ```bash
 python people_counter.py
 ```
 
-This script:
-- Detects and tracks people in a video
-- Counts people crossing predefined lines
-- Displays counters on the video
-- Saves the processed video with annotations
-
-### People Tracker (simplified)
+**People Tracker (simplified):**
 ```bash
 python people_tracker.py
 ```
 
-This script:
-- Detects and tracks people in a video
-- Draws bounding boxes and IDs
-- Saves the processed video with annotations
-- No counting functionality
+Both scripts:
+- Detect and track people in a video
+- Draw bounding boxes and IDs
+- Save the processed video with annotations
+- The counter version includes line-based counting functionality
 
 ## Configuration
 
