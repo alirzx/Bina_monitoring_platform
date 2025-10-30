@@ -1,4 +1,4 @@
-numpy==1.24.3
+numpy==1.26.4
 filterpy==1.4.5
 ultralytics==8.3.0
 opencv-python==4.8.1.78
