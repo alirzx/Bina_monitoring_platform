@@ -84,7 +84,7 @@ The following diagram illustrates the **overall architecture**, showing how vide
 
 ![Platform Overview](https://github.com/alirzx/Jail-Reporter-Service/blob/main/repo_img/project_diagram.jpg?raw=true)
 
-
+![platforme workflow](https://github.com/alirzx/Jail-Reporter-Service/blob/main/repo_img/workflow.png?raw=true)
 **Diagram Highlights:**
 
 * **Linear flow**: Video → Detection → Tracking → Counting → Output
