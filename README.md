@@ -84,15 +84,15 @@ The following diagram illustrates the **overall architecture**, showing how vide
 
 ```mermaid
 flowchart TD
-    A[Video Source<br>(Upload / File)] --> B[Frame Decoder]
-    B --> C[YOLOv8 Detector<br>(Person Detection)]
-    C --> D[SORT Tracker<br>(Assign Persistent IDs)]
+    A[Video Source\n(Upload / File)] --> B[Frame Decoder]
+    B --> C[YOLOv8 Detector\n(Person Detection)]
+    C --> D[SORT Tracker\n(Assign Persistent IDs)]
     
-    D --> E[Line-Based Counter<br>(Up / Down)]
+    D --> E[Line-Based Counter\n(Up / Down)]
     D --> F[Face & Emotion Pipeline]
     
     F --> G[Face Detection & Alignment]
-    G --> H[ArcFace Embeddings<br>(Identity Recognition)]
+    G --> H[ArcFace Embeddings\n(Identity Recognition)]
     H --> I[Emotion Classification]
     
     E --> J[Visualization & Output]
@@ -100,9 +100,9 @@ flowchart TD
     J --> K[Annotated Video / Streamlit Frames]
     
     subgraph CONFIG_DB[Configuration & Database]
-        L[Global config.py<br>(Tracker & Counting)]
-        M[FacePipelineConfig<br>(Thresholds / GPU)]
-        N[Face Database<br>(face_db)]
+        L[Global config.py\n(Tracker & Counting)]
+        M[FacePipelineConfig\n(Thresholds / GPU)]
+        N[Face Database\n(face_db)]
     end
     
     L --> C
