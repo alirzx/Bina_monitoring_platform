@@ -1,10 +1,12 @@
+
 # Jail Reporter – AI Video Analytics Platform
 
-A **production‑oriented computer vision and AI analytics system** for **people tracking, line‑based counting, and face recognition** in surveillance and forensic scenarios.
+**Jail Reporter** is a **modular, production-oriented AI video analytics platform** designed for **people tracking, line-based counting, face recognition, and emotion analysis** in surveillance, security, and forensic environments.
 
-This repository brings together **YOLO‑based detection**, **multi‑object tracking**, **face recognition with ArcFace**, and a **Streamlit‑based operational UI**, structured as a modular, extensible Python codebase suitable for real‑world deployments.
+The system integrates **YOLO-based detection**, **multi-object tracking**, **face recognition with ArcFace**, and **emotion inference**, all orchestrated through **Streamlit-based operational dashboards** and CLI pipelines.
+It is built to support both **research workflows** and **real-world deployments**.
 
-![Project Banner](https://github.com/alirzx/Jail-Reporter-Service/blob/main/platform.png?raw=true)
+![Platform Overview](platform.png)
 
 ---
 
@@ -12,33 +14,75 @@ This repository brings together **YOLO‑based detection**, **multi‑object tra
 
 ### 🎯 People Detection, Tracking & Counting
 
-* Real‑time **person detection** using **YOLOv8**
-* **Multi‑object tracking** with persistent IDs
-* **Line‑based counting** (up / down directions)
-* Robust handling of occlusion and re‑identification
+* Real-time **person detection** using **YOLOv8**
+* **Multi-object tracking** with persistent IDs (SORT-based)
+* **Line-based counting** (bi-directional: up / down)
+* Robust behavior under occlusion and partial visibility
+* Configurable thresholds and tracking parameters
 
-### 🧑 Face Recognition Pipeline
+---
 
-* Face detection and alignment
-* **ArcFace (512‑D) embeddings**
-* Offline **identity enrollment** into a face database
-* Online recognition with **cosine similarity**
-* Unknown‑face rejection using configurable thresholds
+### 🧑 Face Detection & Recognition
 
-### 📊 Streamlit Operations Dashboard
+* Face detection and geometric alignment
+* **ArcFace (512-D) embeddings**
+* Offline **identity enrollment** into a local face database
+* Online face recognition using **cosine similarity**
+* Unknown-face rejection via configurable thresholds
+* Designed for **offline, secure environments**
 
-* Upload and process videos
-* Toggle modules (tracking, counting, face recognition)
-* Real‑time parameter tuning
-* Preview annotated frames
-* Download processed outputs
+---
 
-### 🧠 Designed for Research & Production
+### 😐 Emotion Analysis Module
 
-* Modular architecture
-* Config‑driven behavior
-* GPU / CPU compatible
-* Suitable for **security**, **jail monitoring**, and **forensic analytics**
+The platform includes an **emotion inference pipeline** that operates on detected faces and complements identity recognition.
+
+**Key characteristics:**
+
+* Emotion prediction per detected face
+* Works independently or alongside face recognition
+* Emotion labels inferred from facial expressions
+* Designed for **behavioral analysis and situational awareness**
+* Can be enabled or disabled at runtime (Streamlit)
+
+**Typical emotion categories include:**
+
+* Neutral
+* Happy
+* Sad
+* Angry
+* Fear
+* Surprise
+* Disgust
+
+> ⚠️ Emotion inference is **probabilistic and context-dependent**.
+> It is intended for **analytics and research support**, not absolute judgment.
+
+---
+
+### 📊 Streamlit Operational Dashboards
+
+The project provides **two Streamlit applications**:
+
+1. **Multi-Mode Application (Legacy / Advanced)**
+
+   * Multiple operational modes
+   * Fine-grained control over individual pipelines
+   * Useful for experimentation and debugging
+
+2. **Merged-Pipeline Application (No-Modes)**
+
+   * Unified processing workflow
+   * Simplified operational experience
+   * All analytics run in a single pipeline
+
+Both applications support:
+
+* Video upload and processing
+* Runtime parameter tuning
+* Module toggling
+* Annotated frame previews
+* Output video download
 
 ---
 
@@ -47,40 +91,61 @@ This repository brings together **YOLO‑based detection**, **multi‑object tra
 ```text
 Jail_reporter/
 │
-├── streamlit_app.py          # Main Streamlit UI (recommended entrypoint)
-├── run_app.py                # Helper launcher for Streamlit
+├── streamlit_app.py            # Main Streamlit app (multi-mode)
+├── st_app_no_modes.py          # Unified pipeline Streamlit app
+├── run_app.py                  # Streamlit launcher
 │
-├── people_counter.py         # CLI: tracking + line‑based counting
-├── people_tracker.py         # CLI: tracking only
+├── people_counter.py           # CLI: tracking + line-based counting
+├── people_tracker.py           # CLI: tracking only
 │
-├── face_pipeline/            # Face detection & recognition subsystem
-│   ├── detection/            # Face detection models & logic
-│   ├── recognition/          # ArcFace embedding, matching, enrollment
-│   ├── pipeline.py           # End‑to‑end face inference pipeline
-│   └── config.py             # FacePipelineConfig
+├── face_pipeline/              # Face & emotion analytics subsystem
+│   ├── pipeline.py             # End-to-end face/emotion pipeline
+│   ├── models.py               # Face & emotion models
+│   ├── alignment.py            # Face alignment utilities
+│   ├── face_config.py          # Face pipeline configuration
+│   ├── types.py                # Shared datatypes
+│   └── recognition/            # Identity recognition
+│       ├── database.py         # Face embedding storage
+│       ├── enroll.py           # Identity enrollment
+│       ├── enroll_per_samples.py
+│       └── matcher.py          # Embedding matching logic
 │
-├── samples/                  # Face samples (per‑identity folders)
-├── face_db/                  # Generated face embeddings database (.npy)
+├── samples/                    # Face samples (per-identity folders)
+├── test_samples/               # Testing samples
+├── face_db/                    # Generated face embeddings database
 │
-├── utils.py                  # Video I/O, drawing, helpers
-├── config.py                 # Global tracking & counting configuration
+├── models/                     # YOLO, ArcFace, emotion models
+├── utils.py                    # Drawing, video I/O, helpers
+├── sort.py                     # Tracking algorithm
+├── config.py                   # Global tracking & counting config
 │
-├── models/                   # YOLO, ArcFace, face detection models
-├── requirements.txt          # Python dependencies
-└── README.md                 # Project documentation
+├── Notebooks/                  # Research & experiments
+├── requirements.txt            # Python dependencies
+├── LICENSE
+└── README.md
 ```
 
 ---
 
 ## 🛠 Installation
 
-### 1️⃣ Environment Setup
+### 1️⃣ Create Virtual Environment
 
 ```bash
 python -m venv venv
-source venv/bin/activate  # Linux / macOS
-venv\Scripts\activate     # Windows
 ```
+
+Activate:
+
+```bash
+# Windows
+venv\Scripts\activate
+
+# Linux / macOS
+source venv/bin/activate
+```
+
+---
 
 ### 2️⃣ Install Dependencies
 
@@ -88,36 +153,34 @@ venv\Scripts\activate     # Windows
 pip install -r requirements.txt
 ```
 
-> GPU acceleration is optional. The system runs on CPU by default.
+> GPU acceleration is optional.
+> The system runs fully on CPU if CUDA is unavailable.
 
 ---
 
 ## ▶️ Usage
 
-### 🌟 Streamlit Application (Recommended)
+### 🌟 Streamlit (Recommended)
 
 ```bash
 python run_app.py
 ```
 
-or
+or directly:
 
 ```bash
 streamlit run streamlit_app.py
 ```
 
-#### Available Features
+For the unified pipeline version:
 
-* 📹 Video upload (MP4)
-* 🧍 People tracking & counting
-* 🧑 Face recognition overlay
-* ⚙️ Runtime parameter control
-* 🖼 Frame previews
-* 📥 Download annotated videos
+```bash
+streamlit run st_app_no_modes.py
+```
 
 ---
 
-### 🖥 Command‑Line Execution
+### 🖥 Command-Line Pipelines
 
 #### People Tracking + Counting
 
@@ -131,17 +194,11 @@ python people_counter.py
 python people_tracker.py
 ```
 
-Both scripts:
-
-* Detect and track people
-* Assign consistent IDs
-* Save annotated output video
-
 ---
 
 ## 🧑 Face Recognition Workflow
 
-### 1️⃣ Prepare Samples
+### 1️⃣ Prepare Face Samples
 
 ```
 samples/
@@ -152,32 +209,29 @@ samples/
 │   ├── img1.jpg
 ```
 
-Each folder represents **one identity**.
+Each directory represents **one identity**.
 
 ---
 
 ### 2️⃣ Enroll Identities
 
-Run the enrollment script to generate face embeddings:
-
 ```bash
-python enroll_faces.py
+python face_pipeline/recognition/enroll.py
 ```
 
-This will:
+This process:
 
-* Detect faces
-* Align them
-* Generate **normalized ArcFace embeddings**
-* Save them into `face_db/`
+* Detects and aligns faces
+* Generates **L2-normalized ArcFace embeddings**
+* Stores them in `face_db/`
 
 ---
 
-### 3️⃣ Recognition at Runtime
+### 3️⃣ Runtime Recognition
 
-* Faces are detected per frame
-* Embeddings are generated and normalized
-* Cosine similarity is computed
+* Faces detected per frame
+* Embeddings generated
+* Cosine similarity computed
 * Best match above threshold → **recognized**
 * Otherwise → **unknown**
 
@@ -185,81 +239,97 @@ This will:
 
 ## ⚙️ Configuration
 
-### Global Tracking (`config.py`)
+### Global System (`config.py`)
 
 * Input / output paths
-* YOLO parameters
-* Tracker settings
-* Counting line coordinates
+* YOLO confidence thresholds
+* Tracking parameters
+* Line counting coordinates
+* Visualization settings
 
-### Face Recognition (`FacePipelineConfig`)
+---
+
+### Face & Emotion Pipeline (`face_config.py`)
 
 ```python
 recognition_threshold = 0.9
 embedding_size = 512
 use_cuda = False
+enable_emotion = True
 ```
 
-#### Threshold Guidance
+#### Recognition Threshold Guidance
 
-| Threshold | Behavior                              |
-| --------- | ------------------------------------- |
-| 0.6       | Very loose (not recommended)          |
-| 0.75      | Moderate                              |
-| **0.9**   | **Strict / security‑grade**           |
-| 0.95      | Very strict (risk of false negatives) |
+| Threshold | Behavior                         |
+| --------- | -------------------------------- |
+| 0.6       | Very loose (not recommended)     |
+| 0.75      | Moderate                         |
+| **0.9**   | **Security-grade (recommended)** |
+| 0.95      | Very strict                      |
 
 ---
 
-## 📤 Output
+## 📤 Outputs
 
-* Annotated video (bounding boxes, IDs, lines, labels)
-* Frame previews (Streamlit)
-* Console logs for debugging and metrics
+* Annotated video (IDs, lines, faces, emotions)
+* Streamlit frame previews
+* Debug and metric logs
 
 ---
 
 ## 🔐 Design Principles
 
-* Deterministic face embeddings
+* Offline-first architecture
 * No cloud dependency
-* Offline‑first processing
+* Deterministic face embeddings
 * Clear separation of concerns
-* Extensible for future analytics modules
+* Extensible pipeline design
+* Research-friendly + production-ready
 
 ---
 
 ## 📌 Use Cases
 
 * Jail & prison monitoring
-* Secure facility access analysis
+* Secure facility surveillance
+* Behavioral analysis
 * Forensic video analytics
-* Research on tracking & recognition
-* AI‑assisted surveillance systems
+* AI research & prototyping
 
 ---
 
-## 🧠 Notes for Developers
+## 🧠 Developer Notes
 
-* All face embeddings are **L2‑normalized**
-* Old databases must be regenerated after embedding changes
-* Threshold tuning depends on camera quality & lighting
+* Face embeddings are **always normalized**
+* Regenerate databases if model changes
+* Emotion predictions are **context-sensitive**
+* Thresholds depend on camera quality & lighting
 
 ---
 
 ## 📄 License
 
-This project is intended for **research and internal use**.
+This project is intended for **research, academic, and internal use**.
 
 ---
 
 ## 🤝 Acknowledgements
 
 * Ultralytics YOLOv8
-* ArcFace (InsightFace)
+* ArcFace / InsightFace
 * Streamlit
 * OpenCV
 
 ---
 
-**Maintained as a modular AI video analytics system with production‑grade design.**
+**Jail Reporter is maintained as a modular, extensible AI video analytics platform with production-grade design and research flexibility.**
+
+---
+
+If you want next:
+
+* a **shorter public README + internal technical README**
+* or **architecture diagrams**
+* or **emotion module validation notes**
+
+just say the word.
