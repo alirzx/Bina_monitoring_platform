@@ -92,7 +92,6 @@ The following diagram illustrates the **overall architecture**, showing how vide
 * **Config & DB dependencies**: Global tracker & counter config, FacePipelineConfig, face_db
 * Clear visualization of **data flow and module dependencies**
 
-> **Pro Tip**: For offline documentation, export the diagram to PNG or SVG and include it as `docs/architecture.png`.
 
 ---
 
