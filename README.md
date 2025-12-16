@@ -86,6 +86,138 @@ Both applications support:
 
 ---
 
+
+📐 System Workflow & Architecture
+
+This platform is built around a unified video analytics pipeline, where multiple AI modules operate on a shared frame stream.
+The design ensures modularity, reusability, and clear separation of concerns, while supporting both real-time UI operation and offline batch processing.
+
+🔁 High-Level Processing Workflow
+
+Video Input
+
+Uploaded via Streamlit or read from disk (CLI)
+
+Decoded frame-by-frame
+
+Person Detection
+
+YOLOv8 detects human bounding boxes
+
+Confidence filtering applied
+
+Multi-Object Tracking
+
+SORT assigns persistent IDs
+
+Handles occlusion and re-identification
+
+Line-Based Counting (Optional)
+
+Tracked IDs are evaluated against virtual lines
+
+Directional counts updated (up / down)
+
+Face & Emotion Analysis (Optional)
+
+Face detection inside person regions
+
+Face alignment
+
+Parallel inference:
+
+Identity recognition (ArcFace)
+
+Emotion classification
+
+Visualization & Output
+
+Bounding boxes, IDs, names, emotions overlaid
+
+Annotated video saved
+
+Frames streamed to UI (if enabled)
+
+🧠 System Architecture Diagram (Logical View)
+                    ┌────────────────────┐
+                    │   Video Source     │
+                    │ (File / Streamlit) │
+                    └─────────┬──────────┘
+                              │
+                              ▼
+                  ┌───────────────────────┐
+                  │   Frame Decoder        │
+                  └─────────┬─────────────┘
+                              │
+                              ▼
+                  ┌───────────────────────┐
+                  │   YOLOv8 Detector      │
+                  │   (Person Detection)   │
+                  └─────────┬─────────────┘
+                              │
+                              ▼
+                  ┌───────────────────────┐
+                  │   Multi-Object Tracker │
+                  │   (SORT / IDs)         │
+                  └───────┬───────┬───────┘
+                          │       │
+          ┌───────────────┘       └───────────────┐
+          ▼                                       ▼
+┌───────────────────────┐           ┌───────────────────────┐
+│ Line-Based Counter    │           │ Face & Emotion Pipeline│
+│ (Up / Down Events)    │           │                       │
+└─────────┬─────────────┘           │  ┌─────────────────┐ │
+          │                           │  │ Face Detection │ │
+          │                           │  └──────┬────────┘ │
+          │                           │         ▼          │
+          │                           │  ┌─────────────────┐ │
+          │                           │  │ Face Alignment  │ │
+          │                           │  └──────┬────────┘ │
+          │                           │         ▼          │
+          │                           │  ┌─────────────────┐ │
+          │                           │  │ ArcFace Embed   │ │
+          │                           │  └──────┬────────┘ │
+          │                           │         ▼          │
+          │                           │  ┌─────────────────┐ │
+          │                           │  │ Emotion Model   │ │
+          │                           │  └─────────────────┘ │
+          │                           └──────────┬────────────┘
+          │                                      │
+          └───────────────┬──────────────────────┘
+                          ▼
+                ┌───────────────────────┐
+                │ Visualization & Output│
+                │ (Video / Streamlit)   │
+                └───────────────────────┘
+
+🧩 Module Responsibilities
+Module	Responsibility
+YOLOv8	Human detection
+SORT	ID assignment & tracking
+people_counter.py	Line-crossing logic
+face_pipeline	Face detection, recognition, emotion
+recognition/	Enrollment & identity matching
+utils.py	Drawing, video I/O
+streamlit_app.py	UI orchestration
+st_app_no_modes.py	Unified pipeline execution
+🛤 Execution Paths
+
+The same pipeline supports multiple execution modes:
+
+Streamlit UI
+
+Interactive, real-time visualization
+
+Parameter tuning and previews
+
+Command-Line (CLI)
+
+Batch processing
+
+Deterministic, reproducible runs
+
+All paths share the same core analytics modules, ensuring consistent results.
+
 ## 📁 Repository Structure
 
 ```text
