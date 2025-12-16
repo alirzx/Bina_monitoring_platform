@@ -4,8 +4,8 @@
 
 The system integrates **YOLO-based detection**, **multi-object tracking**, **face recognition with ArcFace**, and **emotion inference**, all orchestrated through **Streamlit-based operational dashboards** and CLI pipelines. It supports both **research workflows** and **real-world deployments**.
 
-![Platform Overview](platform.png)
-![Platform Overview](https://github.com/alirzx/Jail-Reporter-Service/blob/main/repo_img/project_diagram.jpg?raw=true)
+![Platform Overview](https://github.com/alirzx/Jail-Reporter-Service/blob/main/repo_img/platform.png?raw=true)
+
 ---
 
 ## 🚀 Core Capabilities
@@ -80,37 +80,10 @@ Jail_reporter/
 
 The following diagram illustrates the **overall architecture**, showing how video frames are processed through detection, tracking, counting, face recognition, and emotion inference.
 
-### Mermaid Diagram (GitHub-ready)
+### project workflow Diagram:
 
-```mermaid
-flowchart TD
-    A[Video Source\n(Upload / File)] --> B[Frame Decoder]
-    B --> C[YOLOv8 Detector\n(Person Detection)]
-    C --> D[SORT Tracker\n(Assign Persistent IDs)]
-    
-    D --> E[Line-Based Counter\n(Up / Down)]
-    D --> F[Face & Emotion Pipeline]
-    
-    F --> G[Face Detection & Alignment]
-    G --> H[ArcFace Embeddings\n(Identity Recognition)]
-    H --> I[Emotion Classification]
-    
-    E --> J[Visualization & Output]
-    I --> J
-    J --> K[Annotated Video / Streamlit Frames]
-    
-    subgraph CONFIG_DB[Configuration & Database]
-        L[Global config.py\n(Tracker & Counting)]
-        M[FacePipelineConfig\n(Thresholds / GPU)]
-        N[Face Database\n(face_db)]
-    end
-    
-    L --> C
-    L --> D
-    L --> E
-    M --> F
-    N --> H
-```
+![Platform Overview](https://github.com/alirzx/Jail-Reporter-Service/blob/main/repo_img/project_diagram.jpg?raw=true)
+
 
 **Diagram Highlights:**
 
