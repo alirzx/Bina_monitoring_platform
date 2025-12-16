@@ -22,16 +22,13 @@ MODEL_HF_INFO = {
 def download_model_if_missing(name: str, path: str, token: str):
     import shutil
 
-    # Resolve full absolute path
     path = os.path.abspath(path)
     target_dir = os.path.dirname(path)
 
-    # Ensure parent folder exists
     if not os.path.exists(target_dir):
         os.makedirs(target_dir, exist_ok=True)
         print(f"[INFO] Created directory: {target_dir}")
 
-    # Skip if file already exists
     if os.path.exists(path):
         print(f"[INFO] {name} exists at {path}")
         return
@@ -48,8 +45,6 @@ def download_model_if_missing(name: str, path: str, token: str):
         token=token,
         cache_dir="models",
     )
-
-    # Copy file from cache to target path
     print(f"[INFO] Copying model from cache: {local_path}")
     shutil.copy(local_path, path)
     print(f"[DONE] {name} saved to {path}")
@@ -68,9 +63,18 @@ class FaceModels:
         self.det_session = self._load_onnx(config.det_path)
         self.arcface_session = self._load_onnx(config.arcface_path)
 
-        # Age/emotion not used currently
+        # ---------------------------
+        # Load FER Emotion ONNX model
+        # ---------------------------
+        self.emotion_session = None
+        if hasattr(config, "emotion_path") and os.path.exists(config.emotion_path):
+            self.emotion_session = self._load_onnx(config.emotion_path)
+            print(f"[INFO] FER emotion model loaded from {config.emotion_path}")
+        else:
+            print(f"[WARNING] FER emotion model not found at {getattr(config, 'emotion_path', None)}")
+
+        # Age model placeholder
         self.age_model = None
-        self.emotion_model = None
 
     def _load_onnx(self, path: str):
         providers = ["CPUExecutionProvider"]

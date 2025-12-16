@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import List, Optional
+from typing import Optional, List
 
 @dataclass
 class EmotionResult:
@@ -8,10 +8,10 @@ class EmotionResult:
 
 @dataclass
 class FaceResult:
-    bbox: List[int]
+    bbox: List[int]          # [x1, y1, x2, y2]
     confidence: float
     embedding: List[float]
     identity: Optional[str]
     similarity: Optional[float]
-    emotion: Optional[EmotionResult]
-    age: Optional[float]
+    emotion: Optional[EmotionResult] = None
+    age: Optional[float] = None

@@ -95,18 +95,42 @@ class FacePipeline:
         #return embedding.flatten()
 
     def _predict_emotion(self, aligned_face: np.ndarray):
-        if self.models.emotion_model is None:
+        """
+        Predict facial expression using ONNX FER model.
+        Expected input: NCHW, grayscale, float32, [0,1]
+        """
+        if self.models.emotion_session is None:
             return None
 
-        img = cv2.resize(aligned_face, (64, 64))
+        # Resize to FER size (most models use 48x48 or 96x96)
+        img = cv2.resize(aligned_face, (48, 48))
+
+        # Convert to grayscale
+        img = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
+
+        # Normalize
         img = img.astype(np.float32) / 255.0
-        img = torch.from_numpy(np.transpose(img, (2, 0, 1)))[None].to(self.device)
 
-        out = self.models.emotion_model(img)
-        probs = torch.softmax(out, dim=1).cpu().numpy().flatten()
-        label = int(np.argmax(probs))
+        # NCHW: [1, 1, H, W]
+        img = img[np.newaxis, np.newaxis, :, :]
 
-        return EmotionResult(label=str(label), score=float(probs[label]))
+        input_name = self.models.emotion_session.get_inputs()[0].name
+
+        outputs = self.models.emotion_session.run(
+            None,
+            {input_name: img}
+        )[0]
+
+        labels = ['Angry', 'Disgust', 'Fear', 'Happy', 'Sad', 'Surprise', 'Neutral']
+
+        pred_idx = int(np.argmax(outputs))
+        score = float(outputs[0][pred_idx])
+
+        return EmotionResult(
+            label=labels[pred_idx],
+            score=score
+        )
+
 
     def _predict_age(self, aligned_face: np.ndarray):
         if self.models.age_model is None:

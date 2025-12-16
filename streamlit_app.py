@@ -312,9 +312,15 @@ def process_video(uploaded_file, use_counting=True, use_face_module=True, enable
                 for f in faces:
                     x1, y1, x2, y2 = f["bbox"]
                     cv2.rectangle(frame_bgr, (x1, y1), (x2, y2), (255, 0, 0), 2)
+
+                    label = f.get("name", "Unknown")
+                    emotion = f.get("emotion", None)
+                    if emotion:
+                        label += f" | {emotion.label} ({emotion.score*100:.1f}%)"
+
                     cv2.putText(
                         frame_bgr,
-                        f.get("name", "Unknown"),
+                        label,
                         (x1, y1 - 8),
                         cv2.FONT_HERSHEY_SIMPLEX,
                         0.6,
@@ -396,9 +402,15 @@ def process_video(uploaded_file, use_counting=True, use_face_module=True, enable
                             fx1, fy1, fx2, fy2 = fx1 + x1, fy1 + y1, fx2 + x1, fy2 + y1
 
                             cv2.rectangle(frame_bgr, (fx1, fy1), (fx2, fy2), (255, 0, 0), 2)
+
+                            label = face.get("name", "Unknown")
+                            emotion = face.get("emotion", None)
+                            if emotion:
+                                label += f" | {emotion.label} ({emotion.score*100:.1f}%)"
+
                             cv2.putText(
                                 frame_bgr,
-                                face.get("name", "Unknown"),
+                                label,
                                 (fx1, fy1 - 8),
                                 cv2.FONT_HERSHEY_SIMPLEX,
                                 0.6,
@@ -406,6 +418,7 @@ def process_video(uploaded_file, use_counting=True, use_face_module=True, enable
                                 2,
                             )
                             faces_this_frame.append(face)
+
 
             faces_per_frame.append(faces_this_frame)
             out.write(frame_bgr)
