@@ -5,7 +5,7 @@
 The system integrates **YOLO-based detection**, **multi-object tracking**, **face recognition with ArcFace**, and **emotion inference**, all orchestrated through **Streamlit-based operational dashboards** and CLI pipelines. It supports both **research workflows** and **real-world deployments**.
 
 ![Platform Overview](platform.png)
-
+![Platform Overview](https://github.com/alirzx/Jail-Reporter-Service/blob/main/repo_img/project_diagram.jpg?raw=true)
 ---
 
 ## 🚀 Core Capabilities
