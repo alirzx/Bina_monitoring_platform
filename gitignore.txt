@@ -1,0 +1,9 @@
+venv/
+__pycache__/
+*.pt
+*.onnx
+models/
+face_db/
+output_processed.mp4
+samples/
+*.jpg
