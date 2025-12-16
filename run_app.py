@@ -23,17 +23,16 @@ def main():
     app_path = os.path.join(script_dir, "streamlit_app.py")
     
     print("🚀 Starting Streamlit app...")
-    print("📱 The app will open in your default web browser")
-    print("🔗 If it doesn't open automatically, go to: http://localhost:8501")
+    print("📱 Local access: http://localhost:8501")
+    print("🌐 Network access: http://192.168.4.122:8501")
     print("⏹️  Press Ctrl+C to stop the app")
     print("-" * 50)
     
-    # Run streamlit
     try:
         subprocess.run([
             sys.executable, "-m", "streamlit", "run", app_path,
             "--server.port", "8501",
-            "--server.address", "localhost"
+            "--server.address", "0.0.0.0"
         ])
     except KeyboardInterrupt:
         print("\n👋 App stopped by user")

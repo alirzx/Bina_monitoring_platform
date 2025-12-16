@@ -44,3 +44,8 @@ UP_COUNTER_COLOR = (0, 255, 0)  # Green
 DOWN_COUNTER_COLOR = (0, 0, 255)  # Red
 COUNTER_POSITION_UP = (50, 50)
 COUNTER_POSITION_DOWN = (50, 100)
+
+
+
+#face_module
+known_faces_folder = r"D:\hami_system_sharif\Jail_reporter\samples"
