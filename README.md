@@ -4,6 +4,8 @@ A **production‑oriented computer vision and AI analytics system** for **people
 
 This repository brings together **YOLO‑based detection**, **multi‑object tracking**, **face recognition with ArcFace**, and a **Streamlit‑based operational UI**, structured as a modular, extensible Python codebase suitable for real‑world deployments.
 
+![Project Banner](https://github.com/alirzx/Jail-Reporter-Service/blob/main/platform.png?raw=true)
+
 ---
 
 ## 🚀 Core Capabilities
