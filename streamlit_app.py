@@ -16,6 +16,12 @@ import math
 from utils import corner_rect, put_text_rect, get_coco_class_names, setup_video_writer
 import config
 
+import torch
+
+from face_pipeline.pipeline import FacePipeline
+from face_pipeline.face_config import FacePipelineConfig
+
+
 # Page configuration
 st.set_page_config(
     page_title="People Counter & Tracker",
@@ -54,40 +60,28 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-import torch
-import streamlit as st
-from ultralytics import YOLO
-import config
 
 
 
-from face_pipeline.pipeline import FacePipeline
-from face_pipeline.face_config import FacePipelineConfig
-
-if 'face_module' not in st.session_state:
-    config = FacePipelineConfig()
-    config.use_cuda = torch.cuda.is_available()
-    pipeline = FacePipeline(config)
-    # Load existing embeddings
-    from face_pipeline.recognition.database import load_face_database
-    pipeline.known_embeddings = load_face_database("face_db")
-    st.session_state.face_module = pipeline
+MODE_PEOPLE = "People Tracker + Counting"
+MODE_FACE = "Face Detection + Recognition + Emotion"
+MODE_ALL = "All Modules"
 
 
+if 'yolo_model' not in st.session_state:
+    st.session_state.yolo_model = None
 
-# ------------------ SESSION STATE INITIALIZATION ------------------ #
-if 'model' not in st.session_state:
-    st.session_state.model = None
+if 'tracker' not in st.session_state:
+    st.session_state.tracker = None
 
-if 'processing' not in st.session_state:
-    st.session_state.processing = False
+if 'face_pipeline' not in st.session_state:
+    st.session_state.face_pipeline = None
 
-if 'results' not in st.session_state:
-    st.session_state.results = None
-
-
+# Face cache per video
 if 'face_cache' not in st.session_state:
-    st.session_state.face_cache = {}  # track_id -> last face result
+    st.session_state.face_cache = {}
+
+
 
 # ------------------ YOLO MODEL LOADING ------------------ #
 @st.cache_resource
@@ -153,20 +147,22 @@ def crosses_down_line(track_history, tid, y1, y2, line_y, tol=10):
     return False
 
 
-
-
-def process_video(uploaded_file, use_counting=True, use_face_module=True, enable_face=True):
+def process_video(uploaded_file, mode):
     """
     Pipeline modes:
-    1) FACE_ONLY        -> Face pipeline only
-    2) YOLO_ONLY        -> Tracking + optional counting
-    3) YOLO_PLUS_FACE   -> Tracking + counting + face pipeline
+    MODE_FACE   -> Face Detection + Recognition + Emotion
+    MODE_PEOPLE -> People Tracker + Counting
+    MODE_ALL    -> All Modules
     """
 
+    # Map mode to internal flags
+    use_counting = mode in [MODE_PEOPLE, MODE_ALL]
+    use_face_module = mode in [MODE_FACE, MODE_ALL]
+
     print("\n========== PIPELINE CONFIG ==========")
+    print(f"Mode             : {mode}")
     print(f"use_counting     : {use_counting}")
     print(f"use_face_module  : {use_face_module}")
-    print(f"enable_face      : {enable_face}")
     print("=====================================\n")
 
     # ==================================================
@@ -188,7 +184,7 @@ def process_video(uploaded_file, use_counting=True, use_face_module=True, enable
         # ==================================================
 
         # ---------- FACE PIPELINE ----------
-        if use_face_module and enable_face:
+        if use_face_module:
             if "face_module" not in st.session_state:
                 from face_pipeline.pipeline import FacePipeline
                 from face_pipeline.face_config import FacePipelineConfig
@@ -225,15 +221,7 @@ def process_video(uploaded_file, use_counting=True, use_face_module=True, enable
         # ==================================================
         # PIPELINE MODE
         # ==================================================
-        if use_face_module and enable_face and not use_counting:
-            pipeline_mode = "FACE_ONLY"
-        elif use_counting and not use_face_module:
-            pipeline_mode = "YOLO_ONLY"
-        elif use_counting and use_face_module:
-            pipeline_mode = "YOLO_PLUS_FACE"
-        else:
-            pipeline_mode = "FACE_ONLY"  # fallback
-
+        pipeline_mode = mode
         print(f"[PIPELINE] Active mode → {pipeline_mode}")
 
         # ==================================================
@@ -248,7 +236,8 @@ def process_video(uploaded_file, use_counting=True, use_face_module=True, enable
             ) if use_counting else None
         )
 
-        if use_face_module and "face_cache" not in st.session_state:
+        # Reset face cache per video
+        if use_face_module:
             st.session_state.face_cache = {}
 
         # ==================================================
@@ -290,49 +279,33 @@ def process_video(uploaded_file, use_counting=True, use_face_module=True, enable
 
             faces_this_frame = []
 
-            # ==================================================
+            # ===============================
             # FACE ONLY
-            # ==================================================
-            if pipeline_mode == "FACE_ONLY":
+            # ===============================
+            if pipeline_mode == MODE_FACE:
                 frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-
                 faces_results = st.session_state.face_module.process_frame(frame_rgb)
 
-                faces = []
                 for f in faces_results:
-                    faces.append({
-                        "bbox": f.bbox,                 # [x1, y1, x2, y2]
+                    face_info = {
+                        "bbox": f.bbox,
                         "name": f.identity or "Unknown",
                         "similarity": f.similarity,
                         "emotion": getattr(f, "emotion", None)
-                    })
-
-                print(f"[FACE_ONLY] Frame {frame_idx} → {len(faces)} faces")
-
-                for f in faces:
-                    x1, y1, x2, y2 = f["bbox"]
+                    }
+                    x1, y1, x2, y2 = face_info["bbox"]
                     cv2.rectangle(frame_bgr, (x1, y1), (x2, y2), (255, 0, 0), 2)
-
-                    label = f.get("name", "Unknown")
-                    emotion = f.get("emotion", None)
+                    label = face_info.get("name", "Unknown")
+                    emotion = face_info.get("emotion")
                     if emotion:
                         label += f" | {emotion.label} ({emotion.score*100:.1f}%)"
+                    cv2.putText(frame_bgr, label, (x1, y1 - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 0, 0), 2)
+                    faces_this_frame.append(face_info)
 
-                    cv2.putText(
-                        frame_bgr,
-                        label,
-                        (x1, y1 - 8),
-                        cv2.FONT_HERSHEY_SIMPLEX,
-                        0.6,
-                        (255, 0, 0),
-                        2,
-                    )
-                    faces_this_frame.append(f)
-
-            # ==================================================
-            # YOLO (+ FACE)
-            # ==================================================
-            if pipeline_mode in ["YOLO_ONLY", "YOLO_PLUS_FACE"]:
+            # ===============================
+            # YOLO (People Tracker + Counting)
+            # ===============================
+            if pipeline_mode in [MODE_PEOPLE, MODE_ALL]:
                 detections = np.empty((0, 5))
 
                 results = st.session_state.model(frame_bgr, stream=True)
@@ -341,84 +314,58 @@ def process_video(uploaded_file, use_counting=True, use_face_module=True, enable
                         x1, y1, x2, y2 = map(int, box.xyxy[0])
                         conf = float(box.conf[0])
                         cls = int(box.cls[0])
-
-                        if (
-                            class_names[cls] == config.TARGET_CLASS
-                            and conf > config.CONFIDENCE_THRESHOLD
-                        ):
-                            detections = np.vstack(
-                                (detections, [x1, y1, x2, y2, conf])
-                            )
+                        if class_names[cls] == config.TARGET_CLASS and conf > config.CONFIDENCE_THRESHOLD:
+                            detections = np.vstack((detections, [x1, y1, x2, y2, conf]))
 
                 tracks = tracker.update(detections) if detections.size else []
 
-                # After tracks are updated
+                # Counting
                 for x1, y1, x2, y2, tid in tracks:
-                    if crosses_up_line(
-                        track_history, tid, y1, y2, line_y=config.LIMITS_UP[1], tol=config.LINE_TOLERANCE
-                    ):
+                    if crosses_up_line(track_history, tid, y1, y2, line_y=config.LIMITS_UP[1], tol=config.LINE_TOLERANCE):
                         total_count_up.append(tid)
-
-                    if crosses_down_line(
-                        track_history, tid, y1, y2, line_y=config.LIMITS_DOWN[1], tol=config.LINE_TOLERANCE
-                    ):
+                    if crosses_down_line(track_history, tid, y1, y2, line_y=config.LIMITS_DOWN[1], tol=config.LINE_TOLERANCE):
                         total_count_down.append(tid)
 
-
+                # Draw tracks
                 for x1, y1, x2, y2, tid in tracks:
                     x1, y1, x2, y2 = map(int, (x1, y1, x2, y2))
                     w_box, h_box = x2 - x1, y2 - y1
-
                     corner_rect(frame_bgr, (x1, y1, w_box, h_box))
                     put_text_rect(frame_bgr, f"ID {int(tid)}", (x1, y1 - 5))
 
-                    if pipeline_mode == "YOLO_PLUS_FACE":
+                    # ===============================
+                    # YOLO + FACE
+                    # ===============================
+                    if pipeline_mode == MODE_ALL:
                         roi_bgr = frame_bgr[y1:y2, x1:x2]
                         if roi_bgr.size == 0:
                             continue
 
-                        need_infer = (
-                            frame_idx % config.FACE_FRAME_INTERVAL == 0
-                            or tid not in st.session_state.face_cache
-                        )
+                        need_infer = frame_idx % config.FACE_FRAME_INTERVAL == 0 or tid not in st.session_state.face_cache
 
                         if need_infer:
                             roi_rgb = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2RGB)
                             faces_results = st.session_state.face_module.process_frame(roi_rgb)
-                            faces_formatted = []
-                            for f in faces_results:
-                                faces_formatted.append({
+                            if faces_results:
+                                f = faces_results[0]
+                                st.session_state.face_cache[tid] = {
                                     "bbox": f.bbox,
                                     "name": f.identity or "Unknown",
                                     "similarity": f.similarity,
                                     "emotion": getattr(f, "emotion", None)
-                                })
-                            if faces_formatted:
-                                st.session_state.face_cache[tid] = faces_formatted[0]
+                                }
 
                         face = st.session_state.face_cache.get(tid)
                         if face:
                             fx1, fy1, fx2, fy2 = face["bbox"]
                             fx1, fy1, fx2, fy2 = fx1 + x1, fy1 + y1, fx2 + x1, fy2 + y1
-
                             cv2.rectangle(frame_bgr, (fx1, fy1), (fx2, fy2), (255, 0, 0), 2)
-
                             label = face.get("name", "Unknown")
                             emotion = face.get("emotion", None)
                             if emotion:
                                 label += f" | {emotion.label} ({emotion.score*100:.1f}%)"
-
-                            cv2.putText(
-                                frame_bgr,
-                                label,
-                                (fx1, fy1 - 8),
-                                cv2.FONT_HERSHEY_SIMPLEX,
-                                0.6,
-                                (255, 0, 0),
-                                2,
-                            )
+                            cv2.putText(frame_bgr, label, (fx1, fy1 - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 0, 0), 2)
                             faces_this_frame.append(face)
-
 
             faces_per_frame.append(faces_this_frame)
             out.write(frame_bgr)
@@ -427,12 +374,10 @@ def process_video(uploaded_file, use_counting=True, use_face_module=True, enable
                 preview_frames.append(frame_bgr.copy())
 
         # ==================================================
-        # CLEANUP (CRITICAL)
+        # CLEANUP
         # ==================================================
         cap.release()
         out.release()
-        #cv2.destroyAllWindows()
-
         print("[DONE] Processing finished successfully")
 
         return {
@@ -450,9 +395,14 @@ def process_video(uploaded_file, use_counting=True, use_face_module=True, enable
         return None, str(e)
 
 
-
 def main():
     """Main Streamlit app."""
+
+    # Initialize session_state variables to avoid AttributeError
+    if "results" not in st.session_state:
+        st.session_state.results = None
+    if "processing" not in st.session_state:
+        st.session_state.processing = False
 
     # Header
     st.markdown('<h1 class="main-header">👥 People Counter & Tracker</h1>', unsafe_allow_html=True)
@@ -463,17 +413,13 @@ def main():
     # Mode selection
     mode = st.sidebar.selectbox(
         "Select Mode",
-        [
-            "People Tracker Only",
-            "People Counter + Tracker",
-            "Face Detection Only",
-            "People Counter + Tracker + Face"
-        ],
+        [MODE_PEOPLE, MODE_FACE, MODE_ALL],
         help="Select processing mode"
     )
 
-    use_counting = mode in ["People Counter + Tracker", "People Counter + Tracker + Face"]
-    use_face_module = mode in ["Face Detection Only", "People Counter + Tracker + Face"]
+    # Derive flags from mode
+    use_counting = mode in [MODE_PEOPLE, MODE_ALL]
+    use_face_module = mode in [MODE_FACE, MODE_ALL]
 
     # Model settings
     st.sidebar.subheader("Model Settings")
@@ -487,39 +433,24 @@ def main():
     )
 
     # Tracking settings
-    st.sidebar.subheader("Tracking Settings")
-    max_age = st.sidebar.slider(
-        "Max Age",
-        min_value=5,
-        max_value=50,
-        value=getattr(config, "MAX_AGE", 10),
-        help="Maximum frames to keep a track without detection"
-    )
-    min_hits = st.sidebar.slider(
-        "Min Hits",
-        min_value=1,
-        max_value=10,
-        value=getattr(config, "MIN_HITS", 3),
-        help="Minimum detections before a track is confirmed"
-    )
+    if use_counting:
+        st.sidebar.subheader("Tracking Settings")
+        max_age = st.sidebar.slider("Max Age", 5, 50, getattr(config, "MAX_AGE", 10))
+        min_hits = st.sidebar.slider("Min Hits", 1, 10, getattr(config, "MIN_HITS", 3))
 
     # Face module settings
     if use_face_module:
         st.sidebar.subheader("Face Module Settings")
         face_confidence = st.sidebar.slider(
             "Face Confidence Threshold",
-            min_value=0.1,
-            max_value=1.0,
-            value=getattr(config, "FACE_CONFIDENCE_THRESHOLD", 0.5),
-            step=0.05,
-            help="Minimum confidence for face detection"
+            0.1, 1.0,
+            getattr(config, "FACE_CONFIDENCE_THRESHOLD", 0.5),
+            0.05
         )
         face_interval = st.sidebar.slider(
             "Face Detection Interval (frames)",
-            min_value=1,
-            max_value=30,
-            value=getattr(config, "FACE_FRAME_INTERVAL", 5),
-            help="Run face detection every N frames"
+            1, 30,
+            getattr(config, "FACE_FRAME_INTERVAL", 5)
         )
         config.FACE_CONFIDENCE_THRESHOLD = face_confidence
         config.FACE_FRAME_INTERVAL = face_interval
@@ -527,8 +458,6 @@ def main():
     # Counting line settings
     if use_counting:
         st.sidebar.subheader("Counting Line Settings")
-        st.sidebar.info("Adjust counting line coordinates. Format: [x1, y1, x2, y2]")
-
         col1, col2 = st.sidebar.columns(2)
         with col1:
             up_x1 = st.number_input("Up Line X1", value=config.LIMITS_UP[0])
@@ -536,7 +465,6 @@ def main():
         with col2:
             up_x2 = st.number_input("Up Line X2", value=config.LIMITS_UP[2])
             up_y2 = st.number_input("Up Line Y2", value=config.LIMITS_UP[3])
-
         col3, col4 = st.sidebar.columns(2)
         with col3:
             down_x1 = st.number_input("Down Line X1", value=config.LIMITS_DOWN[0])
@@ -544,55 +472,33 @@ def main():
         with col4:
             down_x2 = st.number_input("Down Line X2", value=config.LIMITS_DOWN[2])
             down_y2 = st.number_input("Down Line Y2", value=config.LIMITS_DOWN[3])
-
-        line_tolerance = st.sidebar.slider(
-            "Line Tolerance",
-            min_value=5,
-            max_value=50,
-            value=getattr(config, "LINE_TOLERANCE", 15),
-            help="Tolerance in pixels for line crossing detection"
-        )
+        line_tolerance = st.sidebar.slider("Line Tolerance", 5, 50, getattr(config, "LINE_TOLERANCE", 15))
 
     # Main content
     col1, col2 = st.columns([2, 1])
 
     with col1:
         st.header("📹 Video Upload")
-
-        uploaded_file = st.file_uploader(
-            "Choose a video file",
-            type=['mp4', 'avi', 'mov', 'mkv'],
-            help="Upload a video file to process"
-        )
+        uploaded_file = st.file_uploader("Choose a video file", type=['mp4', 'avi', 'mov', 'mkv'])
 
         if uploaded_file is not None:
-            st.success(f"✅ File uploaded: {uploaded_file.name}")
-            st.info(f"📊 File size: {uploaded_file.size / (1024*1024):.2f} MB")
-
-            if st.button("🚀 Process Video", type="primary"):
+            if st.button("🚀 Process Video"):
                 st.session_state.processing = True
 
-                # Update config with sidebar values
+                # Update config
                 config.CONFIDENCE_THRESHOLD = confidence_threshold
-                config.MAX_AGE = max_age
-                config.MIN_HITS = min_hits
                 if use_counting:
+                    config.MAX_AGE = max_age
+                    config.MIN_HITS = min_hits
                     config.LIMITS_UP = [int(up_x1), int(up_y1), int(up_x2), int(up_y2)]
                     config.LIMITS_DOWN = [int(down_x1), int(down_y1), int(down_x2), int(down_y2)]
                     config.LINE_TOLERANCE = line_tolerance
 
-                # Process video
-                with st.spinner("Processing video... This may take a while."):
-                    results, message = process_video(
-                        uploaded_file,
-                        use_counting=use_counting,
-                        use_face_module=use_face_module,
-                        enable_face=True
-                    )
+                with st.spinner("Processing video..."):
+                    results, message = process_video(uploaded_file, mode=mode)
 
                 st.session_state.processing = False
                 st.session_state.results = results
-
                 if results:
                     st.success(message)
                 else:
@@ -600,10 +506,8 @@ def main():
 
     with col2:
         st.header("📊 Results")
-        if st.session_state.results:
-            results = st.session_state.results
-
-            # Metrics
+        results = st.session_state.results
+        if results:
             col_metric1, col_metric2 = st.columns(2)
             with col_metric1:
                 st.metric("Total Frames", results['total_frames'])
@@ -613,37 +517,15 @@ def main():
                     st.metric("People Counted Down", results['count_down'])
                 elif use_face_module:
                     st.metric("Faces Detected", results.get('face_count', "N/A"))
-                else:
-                    st.metric("People Tracked", "N/A")
-
-            # Download video
             if os.path.exists(results['output_path']):
                 with open(results['output_path'], 'rb') as video_file:
-                    st.download_button(
-                        label="📥 Download Processed Video",
-                        data=video_file.read(),
-                        file_name=f"processed_{uploaded_file.name}",
-                        mime="video/mp4"
-                    )
-
-            # Preview frames
+                    st.download_button("📥 Download Processed Video", data=video_file.read(), file_name=f"processed_{uploaded_file.name}", mime="video/mp4")
             if results['preview_frames']:
                 st.subheader("🎬 Preview Frames")
                 for i, frame in enumerate(results['preview_frames']):
                     st.image(frame, caption=f"Frame {i*30}", use_column_width=True)
         else:
             st.info("👆 Upload and process a video to see results here")
-
-    # Footer
-    st.markdown("---")
-    st.markdown(
-        """
-        <div style='text-align: center; color: #666;'>
-            <p>Built with Streamlit | Powered by YOLO, SORT & FacePipeline</p>
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
 
 
 if __name__ == "__main__":
