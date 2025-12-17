@@ -49,5 +49,5 @@ COUNTER_POSITION_DOWN = (50, 100)
 
 #face_module
 known_faces_folder = r"D:\hami_system_sharif\Jail_reporter\samples"
-FACE_FRAME_INTERVAL = 3   # run face pipeline every N frames per track
+FACE_FRAME_INTERVAL = 2   # run face pipeline every N frames per track
 FACE_CONFIDENCE_THRESHOLD = 0.5

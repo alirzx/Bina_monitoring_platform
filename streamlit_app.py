@@ -395,10 +395,12 @@ def process_video(uploaded_file, mode):
         return None, str(e)
 
 
+
+
 def main():
     """Main Streamlit app."""
 
-    # Initialize session_state variables to avoid AttributeError
+    # Initialize session_state variables
     if "results" not in st.session_state:
         st.session_state.results = None
     if "processing" not in st.session_state:
@@ -494,8 +496,9 @@ def main():
                     config.LIMITS_DOWN = [int(down_x1), int(down_y1), int(down_x2), int(down_y2)]
                     config.LINE_TOLERANCE = line_tolerance
 
+                # Process video
                 with st.spinner("Processing video..."):
-                    results, message = process_video(uploaded_file, mode=mode)
+                    results, message = process_video(uploaded_file, mode)
 
                 st.session_state.processing = False
                 st.session_state.results = results
@@ -519,7 +522,12 @@ def main():
                     st.metric("Faces Detected", results.get('face_count', "N/A"))
             if os.path.exists(results['output_path']):
                 with open(results['output_path'], 'rb') as video_file:
-                    st.download_button("📥 Download Processed Video", data=video_file.read(), file_name=f"processed_{uploaded_file.name}", mime="video/mp4")
+                    st.download_button(
+                        "📥 Download Processed Video",
+                        data=video_file.read(),
+                        file_name=f"processed_{uploaded_file.name}",
+                        mime="video/mp4"
+                    )
             if results['preview_frames']:
                 st.subheader("🎬 Preview Frames")
                 for i, frame in enumerate(results['preview_frames']):
