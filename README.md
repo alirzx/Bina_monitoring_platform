@@ -4,7 +4,8 @@
 
 The system integrates **YOLO-based detection**, **multi-object tracking**, **face recognition with ArcFace**, and **emotion inference**, all orchestrated through **Streamlit-based operational dashboards** and CLI pipelines. It supports both **research workflows** and **real-world deployments**.
 
-![Platform Overview](https://github.com/alirzx/Jail-Reporter-Service/blob/main/repo_img/platform.png?raw=true)
+![platforme workflow](https://github.com/alirzx/Jail-Reporter-Service/blob/main/repo_img/workflow.png?raw=true)
+
 
 ---
 
@@ -82,9 +83,8 @@ The following diagram illustrates the **overall architecture**, showing how vide
 
 ### project workflow Diagram:
 
-![Platform Overview](https://github.com/alirzx/Jail-Reporter-Service/blob/main/repo_img/project_diagram.jpg?raw=true)
 
-![platforme workflow](https://github.com/alirzx/Jail-Reporter-Service/blob/main/repo_img/workflow.png?raw=true)
+
 **Diagram Highlights:**
 
 * **Linear flow**: Video → Detection → Tracking → Counting → Output
@@ -197,6 +197,7 @@ use_cuda = True
 * Face & emotion overlays
 * Frame previews (Streamlit)
 * Console metrics
+![Platform Overview](https://github.com/alirzx/Jail-Reporter-Service/blob/main/repo_img/platform.png?raw=true)
 
 ---
 
