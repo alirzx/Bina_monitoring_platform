@@ -51,3 +51,11 @@ COUNTER_POSITION_DOWN = (50, 100)
 known_faces_folder = r"D:\hami_system_sharif\Jail_reporter\samples"
 FACE_FRAME_INTERVAL = 2   # run face pipeline every N frames per track
 FACE_CONFIDENCE_THRESHOLD = 0.5
+
+
+# HAR (Human Action Recognition) settings
+HAR_ENABLED = False                     # Master switch
+HAR_MODEL_NAME = "prithivMLmods/Human-Action-Recognition"
+HAR_INFERENCE_INTERVAL = 5               # Run every N frames per track
+HAR_CONFIDENCE_THRESHOLD = 0.5
+# Device is auto-detected in the module
