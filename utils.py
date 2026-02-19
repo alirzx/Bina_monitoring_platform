@@ -1,12 +1,23 @@
 """
-Utility functions for people counting and tracking, with drawing helpers for face and action info.
+Utility functions for people counting and tracking.
+Includes professional drawing routines with consistent color palette.
 """
 
 import cv2
 import numpy as np
 
+# Color palette (BGR format)
+COLOR_PERSON = (255, 191, 0)       # amber
+COLOR_FACE = (255, 0, 0)           # blue
+COLOR_ACTION = (0, 255, 0)         # green
+COLOR_TEXT_BG = (0, 0, 0)          # black
+COLOR_TEXT_FG = (255, 255, 255)    # white
+COLOR_CORNER = (255, 0, 255)       # magenta (original)
+COLOR_UP_LINE = (0, 255, 0)        # green when crossed
+COLOR_DOWN_LINE = (0, 0, 255)      # red when crossed
+COLOR_LINE_DEFAULT = (0, 0, 255)   # red
 
-def corner_rect(img, bbox, l=30, rt=5, color_r=(255, 0, 255), t=2, padding=10):
+def corner_rect(img, bbox, l=30, rt=5, color_r=COLOR_CORNER, t=2, padding=10):
     """
     Draw a corner rectangle around a bounding box.
     """
@@ -31,49 +42,55 @@ def corner_rect(img, bbox, l=30, rt=5, color_r=(255, 0, 255), t=2, padding=10):
 
 
 def put_text_rect(img, text, pos, font=cv2.FONT_HERSHEY_SIMPLEX, scale=1,
-                  thickness=2, color_t=(255, 255, 255), color_r=(0, 0, 0)):
+                  thickness=2, color_t=COLOR_TEXT_FG, color_r=COLOR_TEXT_BG):
     """
     Draw text with a background rectangle.
     """
     text_size = cv2.getTextSize(text, font, scale, thickness)[0]
     text_x, text_y = pos
     text_w, text_h = text_size[0], text_size[1]
-
     cv2.rectangle(img, (text_x, text_y - text_h - 5), (text_x + text_w + 5, text_y + 5), color_r, -1)
     cv2.putText(img, text, (text_x, text_y), font, scale, color_t, thickness)
 
 
+def draw_person_info(img, bbox, track_id):
+    """
+    Draw person bounding box (corner rectangle) and track ID.
+    """
+    x, y, w, h = bbox
+    corner_rect(img, (x, y, w, h), color_r=COLOR_PERSON)
+    put_text_rect(img, f"ID {track_id}", (x, y - 5), scale=0.7, thickness=2)
+
+
 def draw_face_info(img, face_info, offset_x=0, offset_y=0):
     """
-    Draw face bounding box and label on the image.
+    Draw face bounding box and label.
     face_info: dict with keys 'bbox', 'name', 'emotion' (optional)
-    offset_x, offset_y: offset to apply to bbox (for when drawing on parent ROI)
+    offset_x, offset_y: offset for when drawing on parent ROI.
     """
     x1, y1, x2, y2 = face_info["bbox"]
     x1 += offset_x
     y1 += offset_y
     x2 += offset_x
     y2 += offset_y
-    cv2.rectangle(img, (x1, y1), (x2, y2), (255, 0, 0), 2)
+    cv2.rectangle(img, (x1, y1), (x2, y2), COLOR_FACE, 2)
     label = face_info.get("name", "Unknown")
     emotion = face_info.get("emotion")
     if emotion:
         label += f" | {emotion.label} ({emotion.score*100:.1f}%)"
-    cv2.putText(img, label, (x1, y1 - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 0, 0), 2)
+    cv2.putText(img, label, (x1, y1 - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.5, COLOR_FACE, 1)
 
 
-def draw_action_info(img, action, confidence, x1, y1, offset_y=-25):
+def draw_action_info(img, action, confidence, x1, y1, offset_y=-30):
     """
     Draw action label below the track ID.
     """
     text = f"{action} ({confidence:.2f})"
-    cv2.putText(img, text, (x1, y1 + offset_y), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
+    cv2.putText(img, text, (x1, y1 + offset_y), cv2.FONT_HERSHEY_SIMPLEX, 0.5, COLOR_ACTION, 1)
 
 
 def get_coco_class_names():
-    """
-    Get COCO dataset class names.
-    """
+    """Return COCO class names."""
     return ["person", "bicycle", "car", "motorbike", "aeroplane", "bus", "train", "truck", "boat",
             "traffic light", "fire hydrant", "stop sign", "parking meter", "bench", "bird", "cat",
             "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe", "backpack", "umbrella",
@@ -87,8 +104,6 @@ def get_coco_class_names():
 
 
 def setup_video_writer(output_path, frame_width, frame_height, fps):
-    """
-    Setup video writer for output.
-    """
+    """Create VideoWriter object."""
     fourcc = cv2.VideoWriter_fourcc(*'mp4v')
     return cv2.VideoWriter(output_path, fourcc, fps, (frame_width, frame_height))

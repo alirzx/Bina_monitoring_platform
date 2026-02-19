@@ -8,10 +8,12 @@ import numpy as np
 import tempfile
 import os
 import logging
+import sys
 from pathlib import Path
 from ultralytics import YOLO
 from sort import Sort
 
+# Import utility functions
 from utils import (
     corner_rect,
     put_text_rect,
@@ -19,6 +21,7 @@ from utils import (
     setup_video_writer,
     draw_face_info,
     draw_action_info,
+    draw_person_info,          # NEW: draws person bounding box + ID
 )
 import config
 import torch
@@ -26,11 +29,22 @@ from face_pipeline.pipeline import FacePipeline
 from face_pipeline.face_config import FacePipelineConfig
 from action_recognition.har_module import HARModule
 
-# Configure logging
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-logger = logging.getLogger(__name__)
+# ------------------------------------------------------------------
+# Logging configuration (professional, structured)
+# ------------------------------------------------------------------
+LOG_FORMAT = "%(asctime)s.%(msecs)03d [%(levelname)s] %(name)s: %(message)s"
+DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+logging.basicConfig(
+    level=logging.INFO,
+    format=LOG_FORMAT,
+    datefmt=DATE_FORMAT,
+    handlers=[logging.StreamHandler(sys.stdout)]  # ensure logs appear in Streamlit
+)
+logger = logging.getLogger("JailReporter")
 
-# Page configuration
+# ------------------------------------------------------------------
+# Page configuration & styling
+# ------------------------------------------------------------------
 st.set_page_config(
     page_title="Jail Reporter - AI Vision Platform",
     page_icon="👥",
@@ -38,7 +52,7 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# Custom CSS
+# Custom CSS for a sleek UI
 st.markdown("""
 <style>
     .main-header {
@@ -46,12 +60,14 @@ st.markdown("""
         color: #1f77b4;
         text-align: center;
         margin-bottom: 2rem;
+        font-weight: 600;
     }
     .metric-container {
         background-color: #f0f2f6;
         padding: 1rem;
         border-radius: 0.5rem;
         margin: 0.5rem 0;
+        box-shadow: 0 2px 4px rgba(0,0,0,0.1);
     }
     .stButton > button {
         width: 100%;
@@ -61,20 +77,29 @@ st.markdown("""
         border-radius: 0.5rem;
         padding: 0.5rem 1rem;
         font-size: 1rem;
+        font-weight: 500;
+        transition: background-color 0.2s;
     }
     .stButton > button:hover {
         background-color: #0d5a8a;
     }
+    .css-1aumxhk {
+        background-color: #f9f9f9;
+    }
 </style>
 """, unsafe_allow_html=True)
 
+# ------------------------------------------------------------------
 # Mode definitions
+# ------------------------------------------------------------------
 MODE_PEOPLE = "People Tracker + Counting"
 MODE_FACE = "Face Detection + Recognition + Emotion"
 MODE_ACTION = "Action Recognition"
 MODE_ALL = "All Modules (People + Face + Action)"
 
+# ------------------------------------------------------------------
 # Session state initialization
+# ------------------------------------------------------------------
 if 'yolo_model' not in st.session_state:
     st.session_state.yolo_model = None
 if 'tracker' not in st.session_state:
@@ -88,86 +113,102 @@ if 'har_module' not in st.session_state:
 if 'har_cache' not in st.session_state:
     st.session_state.har_cache = {}
 
-# ------------------ YOLO MODEL LOADING ------------------ #
+# ------------------------------------------------------------------
+# YOLO model loader (cached)
+# ------------------------------------------------------------------
 @st.cache_resource
 def load_model():
     """Load YOLO model with caching."""
     try:
-        device = 'cpu'  # or 'cuda' if available and configured
-        logger.info(f"Using device: {device}")
+        device = 'cpu'  # change to 'cuda' if GPU available and desired
+        logger.info(f"Initializing YOLO model on device: {device}")
         model = YOLO(config.MODEL_PATH)
         model.to(device)
-        logger.info(f"YOLO model loaded on {device.upper()}")
+        logger.info(f"YOLO model loaded successfully: {config.MODEL_PATH}")
         return model
     except Exception as e:
+        logger.exception("YOLO model loading failed")
         st.error(f"Failed to load YOLO model: {e}")
-        logger.exception("YOLO loading error")
         return None
 
-# ------------------ COUNTING HELPERS ------------------ #
-def crosses_up_line(track_history, tid, y1, y2, line_y, tol=10):
+# ------------------------------------------------------------------
+# Line‑crossing helpers (unchanged logic, but with logging added)
+# ------------------------------------------------------------------
+def crosses_up_line(track_history, tid, y1, y2, line_y, tol=10, frame_idx=None):
     center_y = (y1 + y2) // 2
     if tid not in track_history:
         track_history[tid] = []
     track_history[tid].append(center_y)
     if len(track_history[tid]) >= 2:
         if track_history[tid][-2] > line_y + tol and center_y <= line_y + tol:
+            if frame_idx is not None:
+                logger.info(f"COUNT UP: track {tid} crossed upper line at frame {frame_idx}")
             return True
     return False
 
-def crosses_down_line(track_history, tid, y1, y2, line_y, tol=10):
+def crosses_down_line(track_history, tid, y1, y2, line_y, tol=10, frame_idx=None):
     center_y = (y1 + y2) // 2
     if tid not in track_history:
         track_history[tid] = []
     track_history[tid].append(center_y)
     if len(track_history[tid]) >= 2:
         if track_history[tid][-2] < line_y - tol and center_y >= line_y - tol:
+            if frame_idx is not None:
+                logger.info(f"COUNT DOWN: track {tid} crossed lower line at frame {frame_idx}")
             return True
     return False
 
-# ------------------ MAIN PROCESSING FUNCTION ------------------ #
+# ------------------------------------------------------------------
+# Main video processing function
+# ------------------------------------------------------------------
 def process_video(uploaded_file, mode):
     """
     Process video according to selected mode.
+    Returns (results_dict, message) on success, or (None, error_message) on failure.
     """
-    # Determine which modules to use
+    # Determine active modules
     use_counting = mode in [MODE_PEOPLE, MODE_ALL]
     use_face = mode in [MODE_FACE, MODE_ALL]
     use_action = mode in [MODE_ACTION, MODE_ALL]
 
-    logger.info(f"Pipeline config: mode={mode}, counting={use_counting}, face={use_face}, action={use_action}")
+    logger.info("=" * 60)
+    logger.info(f"Starting pipeline | mode={mode} | counting={use_counting} | face={use_face} | action={use_action}")
+    logger.info("=" * 60)
 
-    # Create temporary file
+    # Create temporary file for uploaded video
     fd, tmp_path = tempfile.mkstemp(suffix=".mp4")
     os.close(fd)
     with open(tmp_path, "wb") as f:
         f.write(uploaded_file.read())
+    logger.info(f"Temporary video file created: {tmp_path}")
 
     track_history = {}          # for counting
     total_count_up = []
     total_count_down = []
 
     try:
-        # ---------- Initialize Modules ----------
+        # ------------------------------------------------------------------
+        # Initialize modules (lazy loading)
+        # ------------------------------------------------------------------
         # Face pipeline
         if use_face:
             if "face_module" not in st.session_state or st.session_state.face_module is None:
-                from face_pipeline.pipeline import FacePipeline
-                from face_pipeline.face_config import FacePipelineConfig
+                logger.info("Initializing Face pipeline...")
                 cfg = FacePipelineConfig()
                 cfg.use_cuda = torch.cuda.is_available()
                 pipeline = FacePipeline(cfg)
                 from face_pipeline.recognition.database import load_face_database
                 pipeline.known_embeddings = load_face_database("face_db")
                 st.session_state.face_module = pipeline
+                logger.info("Face pipeline initialized, database loaded.")
             if st.session_state.face_module is None:
                 raise RuntimeError("Face pipeline failed to load")
             logger.info("Face pipeline ready")
             # Reset face cache for this video
             st.session_state.face_cache = {}
 
-        # YOLO for person detection
-        if use_counting or use_action:  # both need person detection
+        # YOLO for person detection (needed for counting or action)
+        if use_counting or use_action:
             if "model" not in st.session_state or st.session_state.model is None:
                 st.session_state.model = load_model()
             if st.session_state.model is None:
@@ -177,16 +218,20 @@ def process_video(uploaded_file, mode):
         # HAR module
         if use_action:
             if "har_module" not in st.session_state or st.session_state.har_module is None:
+                logger.info("Initializing HAR module...")
                 st.session_state.har_module = HARModule(
                     model_name=config.HAR_MODEL_NAME,
                     device='cuda' if torch.cuda.is_available() else 'cpu'
                 )
+                logger.info("HAR module initialized.")
             if st.session_state.har_module is None:
                 raise RuntimeError("HAR module failed to load")
             logger.info("HAR module ready")
             st.session_state.har_cache = {}
 
-        # ---------- Setup ----------
+        # ------------------------------------------------------------------
+        # Setup: tracker, video capture, writer
+        # ------------------------------------------------------------------
         class_names = get_coco_class_names() if (use_counting or use_action) else []
         tracker = Sort(
             max_age=config.MAX_AGE,
@@ -194,10 +239,10 @@ def process_video(uploaded_file, mode):
             iou_threshold=config.IOU_THRESHOLD
         ) if (use_counting or use_action) else None
 
-        # Video capture
         cap = cv2.VideoCapture(tmp_path)
         if not cap.isOpened():
             raise RuntimeError("Failed to open video")
+
         w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
         h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         fps = int(cap.get(cv2.CAP_PROP_FPS))
@@ -205,6 +250,11 @@ def process_video(uploaded_file, mode):
         output_path = "output_processed.mp4"
         out = setup_video_writer(output_path, w, h, fps)
 
+        logger.info(f"Video properties: {w}x{h}, {fps} fps, {total_frames} frames")
+
+        # ------------------------------------------------------------------
+        # Processing loop
+        # ------------------------------------------------------------------
         frame_idx = 0
         faces_per_frame = []
         actions_per_frame = []
@@ -222,6 +272,10 @@ def process_video(uploaded_file, mode):
             progress.progress(frame_idx / max(total_frames, 1))
             status.text(f"Frame {frame_idx}/{total_frames}")
 
+            # Log progress every 100 frames
+            if frame_idx % 100 == 0:
+                logger.info(f"Processed {frame_idx}/{total_frames} frames")
+
             faces_this_frame = []
             actions_this_frame = []
 
@@ -231,27 +285,32 @@ def process_video(uploaded_file, mode):
                 results = st.session_state.model(frame_bgr, stream=True)
                 for r in results:
                     for box in r.boxes:
-                        x1, y1, x2, y2 = map(int, box.xyxy[0])  # convert to int here
+                        x1, y1, x2, y2 = map(int, box.xyxy[0])
                         conf = float(box.conf[0])
                         cls = int(box.cls[0])
                         if class_names[cls] == config.TARGET_CLASS and conf > config.CONFIDENCE_THRESHOLD:
                             detections = np.vstack((detections, [x1, y1, x2, y2, conf]))
+                            # Optional: log person detection (commented to avoid spam)
+                            # logger.debug(f"Person detected: track candidate, conf={conf:.2f}")
 
+                # Update tracker
                 tracks = tracker.update(detections) if detections.size else []
+                logger.debug(f"Frame {frame_idx}: {len(tracks)} active tracks")
 
                 # Counting logic (only if use_counting)
                 if use_counting:
                     for x1, y1, x2, y2, tid in tracks:
-                        # Convert to int for counting functions
                         x1, y1, x2, y2 = map(int, (x1, y1, x2, y2))
-                        if crosses_up_line(track_history, tid, y1, y2, config.LIMITS_UP[1], config.LINE_TOLERANCE):
+                        if crosses_up_line(track_history, tid, y1, y2,
+                                           config.LIMITS_UP[1], config.LINE_TOLERANCE, frame_idx):
                             total_count_up.append(tid)
-                        if crosses_down_line(track_history, tid, y1, y2, config.LIMITS_DOWN[1], config.LINE_TOLERANCE):
+                        if crosses_down_line(track_history, tid, y1, y2,
+                                             config.LIMITS_DOWN[1], config.LINE_TOLERANCE, frame_idx):
                             total_count_down.append(tid)
 
                 # ----- Process each track (drawing, face, action) -----
                 for x1, y1, x2, y2, tid in tracks:
-                    # Convert coordinates to integers for all subsequent operations
+                    # Convert coordinates to integers for all operations
                     x1, y1, x2, y2 = map(int, (x1, y1, x2, y2))
                     roi_bgr = frame_bgr[y1:y2, x1:x2]
                     if roi_bgr.size == 0:
@@ -266,11 +325,14 @@ def process_video(uploaded_file, mode):
                             if face_results:
                                 f = face_results[0]
                                 st.session_state.face_cache[tid] = {
-                                    "bbox": [int(coord) for coord in f.bbox],  # ensure int
+                                    "bbox": [int(coord) for coord in f.bbox],
                                     "name": f.identity or "Unknown",
                                     "similarity": f.similarity,
                                     "emotion": getattr(f, "emotion", None),
                                 }
+                                # Log face recognition result
+                                emotion_str = f" emotion={f.emotion.label}({f.emotion.score:.2f})" if f.emotion else ""
+                                logger.info(f"FACE [track {tid}, frame {frame_idx}]: {f.identity or 'Unknown'} (sim={f.similarity:.3f}){emotion_str}")
                         face_info = st.session_state.face_cache.get(tid)
                         if face_info:
                             draw_face_info(frame_bgr, face_info, x1, y1)
@@ -281,20 +343,19 @@ def process_video(uploaded_file, mode):
                         need_infer = (frame_idx % config.HAR_INFERENCE_INTERVAL == 0) or (tid not in st.session_state.har_cache)
                         if need_infer:
                             roi_rgb = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2RGB)
-                            # The HAR module will handle too-small crops internally
                             action, conf, all_probs = st.session_state.har_module.predict(roi_rgb)
                             if conf >= config.HAR_CONFIDENCE_THRESHOLD:
                                 st.session_state.har_cache[tid] = (action, conf, frame_idx)
+                                # Log action recognition result
+                                logger.info(f"ACTION [track {tid}, frame {frame_idx}]: {action} (conf={conf:.3f})")
                         action_info = st.session_state.har_cache.get(tid)
                         if action_info:
                             action, conf, _ = action_info
                             draw_action_info(frame_bgr, action, conf, x1, y1)
                             actions_this_frame.append({"action": action, "confidence": conf, "track_id": tid})
 
-                    # ----- Draw Track ID and bounding box -----
-                    w_box, h_box = x2 - x1, y2 - y1
-                    corner_rect(frame_bgr, (x1, y1, w_box, h_box))
-                    put_text_rect(frame_bgr, f"ID {int(tid)}", (x1, y1 - 5))
+                    # ----- Draw Person Bounding Box and Track ID (always) -----
+                    draw_person_info(frame_bgr, (x1, y1, x2-x1, y2-y1), int(tid))
 
             else:
                 # If no detection needed (e.g., MODE_FACE only)
@@ -310,19 +371,26 @@ def process_video(uploaded_file, mode):
                         }
                         draw_face_info(frame_bgr, face_info, offset_x=0, offset_y=0)
                         faces_this_frame.append(face_info)
+                        # Log face detection (optional)
+                        logger.debug(f"FACE [frame {frame_idx}]: {f.identity or 'Unknown'} at {f.bbox}")
 
-            # Store per-frame data
+            # Store per‑frame data for summary
             faces_per_frame.append(faces_this_frame)
             actions_per_frame.append(actions_this_frame)
             out.write(frame_bgr)
 
+            # Collect preview frames every 30 frames
             if frame_idx % 30 == 0:
                 preview_frames.append(frame_bgr.copy())
 
+        # ------------------------------------------------------------------
         # Cleanup
+        # ------------------------------------------------------------------
         cap.release()
         out.release()
-        logger.info("Processing finished successfully")
+        logger.info("Video processing finished successfully.")
+        logger.info(f"Summary: {len(total_count_up)} up crosses, {len(total_count_down)} down crosses, "
+                    f"{sum(len(f) for f in faces_per_frame)} faces, {sum(len(a) for a in actions_per_frame)} actions")
 
         return {
             "output_path": output_path,
@@ -336,10 +404,12 @@ def process_video(uploaded_file, mode):
         }, "SUCCESS"
 
     except Exception as e:
-        logger.exception("Error during processing")
+        logger.exception("Error during video processing")
         return None, str(e)
 
-# ------------------ MAIN UI ------------------ #
+# ------------------------------------------------------------------
+# Streamlit UI (unchanged except for a few minor improvements)
+# ------------------------------------------------------------------
 def main():
     if "results" not in st.session_state:
         st.session_state.results = None
