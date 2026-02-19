@@ -62,19 +62,4 @@ HAR_CONFIDENCE_THRESHOLD = 0.5
 
 
 #processor config
-DEVICE:"auto"
-import torch
-def get_device(device_setting='auto'):
-    """Return appropriate torch device string based on user setting."""
-    if device_setting == 'auto':
-        return 'cuda' if torch.cuda.is_available() else 'cpu'
-    elif device_setting == 'cuda':
-        if torch.cuda.is_available():
-            return 'cuda'
-        else:
-            print("Warning: CUDA requested but not available. Falling back to CPU.")
-            return 'cpu'
-    elif device_setting == 'cpu':
-        return 'cpu'
-    else:
-        raise ValueError(f"Invalid device setting: {device_setting}")
+DEVICE = "cuda"
