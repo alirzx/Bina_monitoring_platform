@@ -120,11 +120,12 @@ if 'har_cache' not in st.session_state:
 def load_model():
     """Load YOLO model with caching."""
     try:
-        device = 'cpu'  # change to 'cuda' if GPU available and desired
+        # Automatically select device: CUDA if available, else CPU
+        device = 'cuda' if torch.cuda.is_available() else 'cpu'
         logger.info(f"Initializing YOLO model on device: {device}")
         model = YOLO(config.MODEL_PATH)
         model.to(device)
-        logger.info(f"YOLO model loaded successfully: {config.MODEL_PATH}")
+        logger.info(f"YOLO model loaded successfully on {device}")
         return model
     except Exception as e:
         logger.exception("YOLO model loading failed")
