@@ -107,3 +107,21 @@ def setup_video_writer(output_path, frame_width, frame_height, fps):
     """Create VideoWriter object."""
     fourcc = cv2.VideoWriter_fourcc(*'mp4v')
     return cv2.VideoWriter(output_path, fourcc, fps, (frame_width, frame_height))
+
+
+import torch
+
+def get_device(device_setting='auto'):
+    """Return appropriate torch device string based on user setting."""
+    if device_setting == 'auto':
+        return 'cuda' if torch.cuda.is_available() else 'cpu'
+    elif device_setting == 'cuda':
+        if torch.cuda.is_available():
+            return 'cuda'
+        else:
+            print("Warning: CUDA requested but not available. Falling back to CPU.")
+            return 'cpu'
+    elif device_setting == 'cpu':
+        return 'cpu'
+    else:
+        raise ValueError(f"Invalid device setting: {device_setting}")

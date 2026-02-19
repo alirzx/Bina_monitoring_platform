@@ -116,12 +116,11 @@ if 'har_cache' not in st.session_state:
 # ------------------------------------------------------------------
 # YOLO model loader (cached)
 # ------------------------------------------------------------------
+from utils import get_device
 @st.cache_resource
 def load_model():
-    """Load YOLO model with caching."""
     try:
-        # Automatically select device: CUDA if available, else CPU
-        device = 'cuda' if torch.cuda.is_available() else 'cpu'
+        device = get_device(config.DEVICE)   # <-- use config
         logger.info(f"Initializing YOLO model on device: {device}")
         model = YOLO(config.MODEL_PATH)
         model.to(device)
@@ -196,7 +195,7 @@ def process_video(uploaded_file, mode):
             if "face_module" not in st.session_state or st.session_state.face_module is None:
                 logger.info("Initializing Face pipeline...")
                 cfg = FacePipelineConfig()
-                cfg.use_cuda = torch.cuda.is_available()
+                cfg.use_cuda = (get_device(config.DEVICE) == 'cuda')   # <-- boolean based on device
                 pipeline = FacePipeline(cfg)
                 from face_pipeline.recognition.database import load_face_database
                 pipeline.known_embeddings = load_face_database("face_db")
@@ -222,7 +221,7 @@ def process_video(uploaded_file, mode):
                 logger.info("Initializing HAR module...")
                 st.session_state.har_module = HARModule(
                     model_name=config.HAR_MODEL_NAME,
-                    device='cuda' if torch.cuda.is_available() else 'cpu'
+                    device=get_device(config.DEVICE)   # <-- use config
                 )
                 logger.info("HAR module initialized.")
             if st.session_state.har_module is None:
@@ -274,7 +273,7 @@ def process_video(uploaded_file, mode):
             status.text(f"Frame {frame_idx}/{total_frames}")
 
             # Log progress every 100 frames
-            if frame_idx % 100 == 0:
+            if frame_idx % 20 == 0:
                 logger.info(f"Processed {frame_idx}/{total_frames} frames")
 
             faces_this_frame = []

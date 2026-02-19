@@ -56,6 +56,25 @@ FACE_CONFIDENCE_THRESHOLD = 0.5
 # HAR (Human Action Recognition) settings
 HAR_ENABLED = False                     # Master switch
 HAR_MODEL_NAME = "prithivMLmods/Human-Action-Recognition"
-HAR_INFERENCE_INTERVAL = 5               # Run every N frames per track
+HAR_INFERENCE_INTERVAL = 2               # Run every N frames per track
 HAR_CONFIDENCE_THRESHOLD = 0.5
 # Device is auto-detected in the module
+
+
+#processor config
+DEVICE:"auto"
+import torch
+def get_device(device_setting='auto'):
+    """Return appropriate torch device string based on user setting."""
+    if device_setting == 'auto':
+        return 'cuda' if torch.cuda.is_available() else 'cpu'
+    elif device_setting == 'cuda':
+        if torch.cuda.is_available():
+            return 'cuda'
+        else:
+            print("Warning: CUDA requested but not available. Falling back to CPU.")
+            return 'cpu'
+    elif device_setting == 'cpu':
+        return 'cpu'
+    else:
+        raise ValueError(f"Invalid device setting: {device_setting}")
