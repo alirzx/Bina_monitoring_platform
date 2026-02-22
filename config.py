@@ -63,3 +63,8 @@ HAR_CONFIDENCE_THRESHOLD = 0.5
 
 #processor config
 DEVICE = "cuda"
+
+
+# Webcam / Live streaming
+CAMERA_INDEX = 0                 # default camera
+WEBCAM_FPS_LIMIT = 15            # max frames per second to process (to reduce load)
