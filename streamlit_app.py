@@ -566,6 +566,7 @@ def process_webcam(mode):
     cap.release()
     logger.info("Webcam stopped.")
 
+
 # ------------------------------------------------------------------
 # Streamlit UI
 # ------------------------------------------------------------------
@@ -574,6 +575,8 @@ def main():
         st.session_state.results = None
     if "processing" not in st.session_state:
         st.session_state.processing = False
+    if "processed_filename" not in st.session_state:
+        st.session_state.processed_filename = None
 
     st.markdown('<h1 class="main-header">👥 Jail Reporter AI Platform</h1>', unsafe_allow_html=True)
 
@@ -666,12 +669,15 @@ def main():
                     st.session_state.processing = False
                     st.session_state.results = results
                     if results:
+                        st.session_state.processed_filename = uploaded_file.name
                         st.success(message)
                     else:
                         st.error(message)
         else:
             st.header("📸 Live Webcam Feed")
             st.write("Press the button to start live processing with the selected mode.")
+            # Clear any previously stored filename when starting webcam
+            st.session_state.processed_filename = None
             if st.button("▶️ Start Live Feed"):
                 try:
                     process_webcam(mode)
@@ -694,12 +700,14 @@ def main():
                 if use_action:
                     st.metric("Actions Detected", results.get('action_count', 0))
 
-            if os.path.exists(results['output_path']):
+            # Only show download button if a video was processed and we have the filename
+            if (st.session_state.processed_filename and 
+                os.path.exists(results['output_path'])):
                 with open(results['output_path'], 'rb') as video_file:
                     st.download_button(
                         "📥 Download Processed Video",
                         data=video_file.read(),
-                        file_name=f"processed_{uploaded_file.name}",
+                        file_name=f"processed_{st.session_state.processed_filename}",
                         mime="video/mp4"
                     )
             if results['preview_frames']:
