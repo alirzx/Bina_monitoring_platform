@@ -586,8 +586,9 @@ def process_webcam(mode):
 
 
 
+
 # ------------------------------------------------------------------
-# Streamlit UI (unchanged except for a few minor improvements)
+# Streamlit UI (updated with input source selection)
 # ------------------------------------------------------------------
 def main():
     if "results" not in st.session_state:
@@ -599,6 +600,10 @@ def main():
 
     # Sidebar configuration
     st.sidebar.header("⚙️ Configuration")
+
+    # Input source selection
+    input_source = st.sidebar.radio("Input Source", ["Upload Video", "Live Camera"])
+
     mode = st.sidebar.selectbox(
         "Select Mode",
         [MODE_PEOPLE, MODE_FACE, MODE_ACTION, MODE_ALL],
@@ -669,31 +674,40 @@ def main():
     # Main area
     col1, col2 = st.columns([2, 1])
     with col1:
-        st.header("📹 Video Upload")
-        uploaded_file = st.file_uploader("Choose a video file", type=['mp4', 'avi', 'mov', 'mkv'])
+        if input_source == "Upload Video":
+            st.header("📹 Video Upload")
+            uploaded_file = st.file_uploader("Choose a video file", type=['mp4', 'avi', 'mov', 'mkv'])
 
-        if uploaded_file is not None:
-            if st.button("🚀 Process Video"):
-                st.session_state.processing = True
+            if uploaded_file is not None:
+                if st.button("🚀 Process Video"):
+                    st.session_state.processing = True
 
-                # Update config with UI values
-                config.CONFIDENCE_THRESHOLD = confidence_threshold
-                if use_counting:
-                    config.MAX_AGE = max_age
-                    config.MIN_HITS = min_hits
-                    config.LIMITS_UP = [int(up_x1), int(up_y1), int(up_x2), int(up_y2)]
-                    config.LIMITS_DOWN = [int(down_x1), int(down_y1), int(down_x2), int(down_y2)]
-                    config.LINE_TOLERANCE = line_tolerance
+                    # Update config with UI values
+                    config.CONFIDENCE_THRESHOLD = confidence_threshold
+                    if use_counting:
+                        config.MAX_AGE = max_age
+                        config.MIN_HITS = min_hits
+                        config.LIMITS_UP = [int(up_x1), int(up_y1), int(up_x2), int(up_y2)]
+                        config.LIMITS_DOWN = [int(down_x1), int(down_y1), int(down_x2), int(down_y2)]
+                        config.LINE_TOLERANCE = line_tolerance
 
-                with st.spinner("Processing video..."):
-                    results, message = process_video(uploaded_file, mode)
+                    with st.spinner("Processing video..."):
+                        results, message = process_video(uploaded_file, mode)
 
-                st.session_state.processing = False
-                st.session_state.results = results
-                if results:
-                    st.success(message)
-                else:
-                    st.error(message)
+                    st.session_state.processing = False
+                    st.session_state.results = results
+                    if results:
+                        st.success(message)
+                    else:
+                        st.error(message)
+        else:  # Live Camera
+            st.header("📸 Live Webcam Feed")
+            st.write("Press the button to start live processing with the selected mode.")
+            if st.button("▶️ Start Live Feed"):
+                try:
+                    process_webcam(mode)
+                except Exception as e:
+                    st.error(f"Webcam error: {e}")
 
     with col2:
         st.header("📊 Results")
@@ -724,7 +738,7 @@ def main():
                 for i, frame in enumerate(results['preview_frames']):
                     st.image(frame, caption=f"Frame {i*30}", use_column_width=True)
         else:
-            st.info("👆 Upload and process a video to see results here")
+            st.info("👆 Upload and process a video or start live feed to see results here")
 
 if __name__ == "__main__":
     main()
