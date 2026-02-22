@@ -9,10 +9,10 @@ import tempfile
 import os
 import logging
 import sys
+import time
 from pathlib import Path
 from ultralytics import YOLO
 from sort import Sort
-import time
 
 # Import utility functions
 from utils import (
@@ -22,7 +22,8 @@ from utils import (
     setup_video_writer,
     draw_face_info,
     draw_action_info,
-    draw_person_info,          # NEW: draws person bounding box + ID
+    draw_person_info,
+    get_device,
 )
 import config
 import torch
@@ -31,7 +32,7 @@ from face_pipeline.face_config import FacePipelineConfig
 from action_recognition.har_module import HARModule
 
 # ------------------------------------------------------------------
-# Logging configuration (professional, structured)
+# Logging configuration
 # ------------------------------------------------------------------
 LOG_FORMAT = "%(asctime)s.%(msecs)03d [%(levelname)s] %(name)s: %(message)s"
 DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
@@ -39,7 +40,7 @@ logging.basicConfig(
     level=logging.INFO,
     format=LOG_FORMAT,
     datefmt=DATE_FORMAT,
-    handlers=[logging.StreamHandler(sys.stdout)]  # ensure logs appear in Streamlit
+    handlers=[logging.StreamHandler(sys.stdout)]
 )
 logger = logging.getLogger("JailReporter")
 
@@ -53,7 +54,6 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# Custom CSS for a sleek UI
 st.markdown("""
 <style>
     .main-header {
@@ -83,9 +83,6 @@ st.markdown("""
     }
     .stButton > button:hover {
         background-color: #0d5a8a;
-    }
-    .css-1aumxhk {
-        background-color: #f9f9f9;
     }
 </style>
 """, unsafe_allow_html=True)
@@ -117,11 +114,10 @@ if 'har_cache' not in st.session_state:
 # ------------------------------------------------------------------
 # YOLO model loader (cached)
 # ------------------------------------------------------------------
-from utils import get_device
 @st.cache_resource
 def load_model():
     try:
-        device = get_device(config.DEVICE)   # <-- use config
+        device = get_device(config.DEVICE)
         logger.info(f"Initializing YOLO model on device: {device}")
         model = YOLO(config.MODEL_PATH)
         model.to(device)
@@ -133,7 +129,7 @@ def load_model():
         return None
 
 # ------------------------------------------------------------------
-# Line‑crossing helpers (unchanged logic, but with logging added)
+# Line‑crossing helpers
 # ------------------------------------------------------------------
 def crosses_up_line(track_history, tid, y1, y2, line_y, tol=10, frame_idx=None):
     center_y = (y1 + y2) // 2
@@ -160,14 +156,9 @@ def crosses_down_line(track_history, tid, y1, y2, line_y, tol=10, frame_idx=None
     return False
 
 # ------------------------------------------------------------------
-# Main video processing function
+# Video file processing
 # ------------------------------------------------------------------
 def process_video(uploaded_file, mode):
-    """
-    Process video according to selected mode.
-    Returns (results_dict, message) on success, or (None, error_message) on failure.
-    """
-    # Determine active modules
     use_counting = mode in [MODE_PEOPLE, MODE_ALL]
     use_face = mode in [MODE_FACE, MODE_ALL]
     use_action = mode in [MODE_ACTION, MODE_ALL]
@@ -176,27 +167,24 @@ def process_video(uploaded_file, mode):
     logger.info(f"Starting pipeline | mode={mode} | counting={use_counting} | face={use_face} | action={use_action}")
     logger.info("=" * 60)
 
-    # Create temporary file for uploaded video
     fd, tmp_path = tempfile.mkstemp(suffix=".mp4")
     os.close(fd)
     with open(tmp_path, "wb") as f:
         f.write(uploaded_file.read())
     logger.info(f"Temporary video file created: {tmp_path}")
 
-    track_history = {}          # for counting
+    track_history = {}
     total_count_up = []
     total_count_down = []
 
     try:
-        # ------------------------------------------------------------------
-        # Initialize modules (lazy loading)
-        # ------------------------------------------------------------------
-        # Face pipeline
+        # Initialize modules (same as before)
         if use_face:
             if "face_module" not in st.session_state or st.session_state.face_module is None:
                 logger.info("Initializing Face pipeline...")
                 cfg = FacePipelineConfig()
-                cfg.use_cuda = (get_device(config.DEVICE) == 'cuda')   # <-- boolean based on device
+                cfg.use_cuda = (get_device(config.DEVICE) == 'cuda')
+                cfg.emotion_use_cuda = (get_device(config.DEVICE) == 'cuda')
                 pipeline = FacePipeline(cfg)
                 from face_pipeline.recognition.database import load_face_database
                 pipeline.known_embeddings = load_face_database("face_db")
@@ -205,10 +193,8 @@ def process_video(uploaded_file, mode):
             if st.session_state.face_module is None:
                 raise RuntimeError("Face pipeline failed to load")
             logger.info("Face pipeline ready")
-            # Reset face cache for this video
             st.session_state.face_cache = {}
 
-        # YOLO for person detection (needed for counting or action)
         if use_counting or use_action:
             if "model" not in st.session_state or st.session_state.model is None:
                 st.session_state.model = load_model()
@@ -216,13 +202,12 @@ def process_video(uploaded_file, mode):
                 raise RuntimeError("YOLO model failed to load")
             logger.info("YOLO model ready")
 
-        # HAR module
         if use_action:
             if "har_module" not in st.session_state or st.session_state.har_module is None:
                 logger.info("Initializing HAR module...")
                 st.session_state.har_module = HARModule(
                     model_name=config.HAR_MODEL_NAME,
-                    device=get_device(config.DEVICE)   # <-- use config
+                    device=get_device(config.DEVICE)
                 )
                 logger.info("HAR module initialized.")
             if st.session_state.har_module is None:
@@ -230,9 +215,6 @@ def process_video(uploaded_file, mode):
             logger.info("HAR module ready")
             st.session_state.har_cache = {}
 
-        # ------------------------------------------------------------------
-        # Setup: tracker, video capture, writer
-        # ------------------------------------------------------------------
         class_names = get_coco_class_names() if (use_counting or use_action) else []
         tracker = Sort(
             max_age=config.MAX_AGE,
@@ -253,9 +235,6 @@ def process_video(uploaded_file, mode):
 
         logger.info(f"Video properties: {w}x{h}, {fps} fps, {total_frames} frames")
 
-        # ------------------------------------------------------------------
-        # Processing loop
-        # ------------------------------------------------------------------
         frame_idx = 0
         faces_per_frame = []
         actions_per_frame = []
@@ -273,14 +252,12 @@ def process_video(uploaded_file, mode):
             progress.progress(frame_idx / max(total_frames, 1))
             status.text(f"Frame {frame_idx}/{total_frames}")
 
-            # Log progress every 100 frames
             if frame_idx % 20 == 0:
                 logger.info(f"Processed {frame_idx}/{total_frames} frames")
 
             faces_this_frame = []
             actions_this_frame = []
 
-            # ----- Person Detection (if needed) -----
             if use_counting or use_action:
                 detections = np.empty((0, 5))
                 results = st.session_state.model(frame_bgr, stream=True)
@@ -291,14 +268,10 @@ def process_video(uploaded_file, mode):
                         cls = int(box.cls[0])
                         if class_names[cls] == config.TARGET_CLASS and conf > config.CONFIDENCE_THRESHOLD:
                             detections = np.vstack((detections, [x1, y1, x2, y2, conf]))
-                            # Optional: log person detection (commented to avoid spam)
-                            # logger.debug(f"Person detected: track candidate, conf={conf:.2f}")
 
-                # Update tracker
                 tracks = tracker.update(detections) if detections.size else []
                 logger.debug(f"Frame {frame_idx}: {len(tracks)} active tracks")
 
-                # Counting logic (only if use_counting)
                 if use_counting:
                     for x1, y1, x2, y2, tid in tracks:
                         x1, y1, x2, y2 = map(int, (x1, y1, x2, y2))
@@ -309,15 +282,12 @@ def process_video(uploaded_file, mode):
                                              config.LIMITS_DOWN[1], config.LINE_TOLERANCE, frame_idx):
                             total_count_down.append(tid)
 
-                # ----- Process each track (drawing, face, action) -----
                 for x1, y1, x2, y2, tid in tracks:
-                    # Convert coordinates to integers for all operations
                     x1, y1, x2, y2 = map(int, (x1, y1, x2, y2))
                     roi_bgr = frame_bgr[y1:y2, x1:x2]
                     if roi_bgr.size == 0:
                         continue
 
-                    # ----- Face Processing (if use_face) -----
                     if use_face:
                         need_infer = (frame_idx % config.FACE_FRAME_INTERVAL == 0) or (tid not in st.session_state.face_cache)
                         if need_infer:
@@ -331,7 +301,6 @@ def process_video(uploaded_file, mode):
                                     "similarity": f.similarity,
                                     "emotion": getattr(f, "emotion", None),
                                 }
-                                # Log face recognition result
                                 emotion_str = f" emotion={f.emotion.label}({f.emotion.score:.2f})" if f.emotion else ""
                                 logger.info(f"FACE [track {tid}, frame {frame_idx}]: {f.identity or 'Unknown'} (sim={f.similarity:.3f}){emotion_str}")
                         face_info = st.session_state.face_cache.get(tid)
@@ -339,15 +308,13 @@ def process_video(uploaded_file, mode):
                             draw_face_info(frame_bgr, face_info, x1, y1)
                             faces_this_frame.append(face_info)
 
-                    # ----- Action Recognition (if use_action) -----
                     if use_action:
                         need_infer = (frame_idx % config.HAR_INFERENCE_INTERVAL == 0) or (tid not in st.session_state.har_cache)
                         if need_infer:
                             roi_rgb = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2RGB)
-                            action, conf, all_probs = st.session_state.har_module.predict(roi_rgb)
+                            action, conf, _ = st.session_state.har_module.predict(roi_rgb)
                             if conf >= config.HAR_CONFIDENCE_THRESHOLD:
                                 st.session_state.har_cache[tid] = (action, conf, frame_idx)
-                                # Log action recognition result
                                 logger.info(f"ACTION [track {tid}, frame {frame_idx}]: {action} (conf={conf:.3f})")
                         action_info = st.session_state.har_cache.get(tid)
                         if action_info:
@@ -355,11 +322,9 @@ def process_video(uploaded_file, mode):
                             draw_action_info(frame_bgr, action, conf, x1, y1)
                             actions_this_frame.append({"action": action, "confidence": conf, "track_id": tid})
 
-                    # ----- Draw Person Bounding Box and Track ID (always) -----
                     draw_person_info(frame_bgr, (x1, y1, x2-x1, y2-y1), int(tid))
 
             else:
-                # If no detection needed (e.g., MODE_FACE only)
                 if mode == MODE_FACE:
                     frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
                     face_results = st.session_state.face_module.process_frame(frame_rgb)
@@ -372,21 +337,40 @@ def process_video(uploaded_file, mode):
                         }
                         draw_face_info(frame_bgr, face_info, offset_x=0, offset_y=0)
                         faces_this_frame.append(face_info)
-                        # Log face detection (optional)
                         logger.debug(f"FACE [frame {frame_idx}]: {f.identity or 'Unknown'} at {f.bbox}")
 
-            # Store per‑frame data for summary
+            # ----- Draw counting lines and counters if counting is enabled -----
+            if use_counting:
+                # Draw counting lines
+                cv2.line(frame_bgr,
+                         (config.LIMITS_UP[0], config.LIMITS_UP[1]),
+                         (config.LIMITS_UP[2], config.LIMITS_UP[3]),
+                         config.CORNER_COLOR, 2)
+                cv2.line(frame_bgr,
+                         (config.LIMITS_DOWN[0], config.LIMITS_DOWN[1]),
+                         (config.LIMITS_DOWN[2], config.LIMITS_DOWN[3]),
+                         config.CORNER_COLOR, 2)
+                # Draw counter numbers
+                cv2.putText(frame_bgr, f"Up: {len(total_count_up)}",
+                            config.COUNTER_POSITION_UP,
+                            getattr(cv2, config.COUNTER_FONT),
+                            config.COUNTER_SCALE,
+                            config.UP_COUNTER_COLOR,
+                            config.COUNTER_THICKNESS)
+                cv2.putText(frame_bgr, f"Down: {len(total_count_down)}",
+                            config.COUNTER_POSITION_DOWN,
+                            getattr(cv2, config.COUNTER_FONT),
+                            config.COUNTER_SCALE,
+                            config.DOWN_COUNTER_COLOR,
+                            config.COUNTER_THICKNESS)
+
             faces_per_frame.append(faces_this_frame)
             actions_per_frame.append(actions_this_frame)
             out.write(frame_bgr)
 
-            # Collect preview frames every 30 frames
             if frame_idx % 30 == 0:
                 preview_frames.append(frame_bgr.copy())
 
-        # ------------------------------------------------------------------
-        # Cleanup
-        # ------------------------------------------------------------------
         cap.release()
         out.release()
         logger.info("Video processing finished successfully.")
@@ -407,15 +391,11 @@ def process_video(uploaded_file, mode):
     except Exception as e:
         logger.exception("Error during video processing")
         return None, str(e)
-    
 
-
-
+# ------------------------------------------------------------------
+# Webcam processing
+# ------------------------------------------------------------------
 def process_webcam(mode):
-    """
-    Real‑time webcam processing with selected modules.
-    Yields annotated frames to be displayed in Streamlit.
-    """
     use_counting = mode in [MODE_PEOPLE, MODE_ALL]
     use_face = mode in [MODE_FACE, MODE_ALL]
     use_action = mode in [MODE_ACTION, MODE_ALL]
@@ -425,11 +405,11 @@ def process_webcam(mode):
     logger.info("=" * 60)
 
     # Ensure models are loaded (same as in process_video)
-    # Face pipeline
     if use_face and ("face_module" not in st.session_state or st.session_state.face_module is None):
         logger.info("Initializing Face pipeline for webcam...")
         cfg = FacePipelineConfig()
         cfg.use_cuda = (get_device(config.DEVICE) == 'cuda')
+        cfg.emotion_use_cuda = (get_device(config.DEVICE) == 'cuda')
         pipeline = FacePipeline(cfg)
         from face_pipeline.recognition.database import load_face_database
         pipeline.known_embeddings = load_face_database("face_db")
@@ -437,14 +417,12 @@ def process_webcam(mode):
         logger.info("Face pipeline ready")
         st.session_state.face_cache = {}
 
-    # YOLO
     if (use_counting or use_action) and ("model" not in st.session_state or st.session_state.model is None):
         st.session_state.model = load_model()
         if st.session_state.model is None:
             raise RuntimeError("YOLO model failed to load")
         logger.info("YOLO model ready")
 
-    # HAR
     if use_action and ("har_module" not in st.session_state or st.session_state.har_module is None):
         logger.info("Initializing HAR module for webcam...")
         st.session_state.har_module = HARModule(
@@ -454,16 +432,13 @@ def process_webcam(mode):
         logger.info("HAR module ready")
         st.session_state.har_cache = {}
 
-    # Open webcam
     cap = cv2.VideoCapture(config.CAMERA_INDEX)
     if not cap.isOpened():
         raise RuntimeError("Could not open webcam")
 
-    # Set lower resolution for faster processing (optional)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
 
-    # Prepare tracker and class names
     class_names = get_coco_class_names() if (use_counting or use_action) else []
     tracker = Sort(
         max_age=config.MAX_AGE,
@@ -476,7 +451,6 @@ def process_webcam(mode):
     total_count_down = []
     frame_idx = 0
 
-    # Placeholder for video feed
     frame_placeholder = st.empty()
     stop_button = st.button("⏹️ Stop Webcam")
 
@@ -487,13 +461,7 @@ def process_webcam(mode):
             break
 
         frame_idx += 1
-        # Limit processing rate if needed
-        if frame_idx % 2 != 0:   # process every other frame to reduce load
-            # still display the original frame? We'll display the processed one only when we process.
-            # For simplicity, we'll process every frame and rely on FPS limit.
-            pass
 
-        # ----- Person Detection (if needed) -----
         if use_counting or use_action:
             detections = np.empty((0, 5))
             results = st.session_state.model(frame_bgr, stream=True)
@@ -507,7 +475,6 @@ def process_webcam(mode):
 
             tracks = tracker.update(detections) if detections.size else []
 
-            # Counting logic
             if use_counting:
                 for x1, y1, x2, y2, tid in tracks:
                     x1, y1, x2, y2 = map(int, (x1, y1, x2, y2))
@@ -518,14 +485,12 @@ def process_webcam(mode):
                                          config.LIMITS_DOWN[1], config.LINE_TOLERANCE, frame_idx):
                         total_count_down.append(tid)
 
-            # Process each track
             for x1, y1, x2, y2, tid in tracks:
                 x1, y1, x2, y2 = map(int, (x1, y1, x2, y2))
                 roi_bgr = frame_bgr[y1:y2, x1:x2]
                 if roi_bgr.size == 0:
                     continue
 
-                # Face
                 if use_face:
                     need_infer = (frame_idx % config.FACE_FRAME_INTERVAL == 0) or (tid not in st.session_state.face_cache)
                     if need_infer:
@@ -543,7 +508,6 @@ def process_webcam(mode):
                     if face_info:
                         draw_face_info(frame_bgr, face_info, x1, y1)
 
-                # Action
                 if use_action:
                     need_infer = (frame_idx % config.HAR_INFERENCE_INTERVAL == 0) or (tid not in st.session_state.har_cache)
                     if need_infer:
@@ -556,11 +520,9 @@ def process_webcam(mode):
                         action, conf, _ = action_info
                         draw_action_info(frame_bgr, action, conf, x1, y1)
 
-                # Draw person info always
                 draw_person_info(frame_bgr, (x1, y1, x2-x1, y2-y1), int(tid))
 
         else:
-            # MODE_FACE only – detect faces on full frame
             if mode == MODE_FACE:
                 frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
                 face_results = st.session_state.face_module.process_frame(frame_rgb)
@@ -573,22 +535,39 @@ def process_webcam(mode):
                     }
                     draw_face_info(frame_bgr, face_info, offset_x=0, offset_y=0)
 
-        # Convert to RGB for display
+        # ----- Draw counting lines and counters if counting is enabled -----
+        if use_counting:
+            cv2.line(frame_bgr,
+                     (config.LIMITS_UP[0], config.LIMITS_UP[1]),
+                     (config.LIMITS_UP[2], config.LIMITS_UP[3]),
+                     config.CORNER_COLOR, 2)
+            cv2.line(frame_bgr,
+                     (config.LIMITS_DOWN[0], config.LIMITS_DOWN[1]),
+                     (config.LIMITS_DOWN[2], config.LIMITS_DOWN[3]),
+                     config.CORNER_COLOR, 2)
+            cv2.putText(frame_bgr, f"Up: {len(total_count_up)}",
+                        config.COUNTER_POSITION_UP,
+                        getattr(cv2, config.COUNTER_FONT),
+                        config.COUNTER_SCALE,
+                        config.UP_COUNTER_COLOR,
+                        config.COUNTER_THICKNESS)
+            cv2.putText(frame_bgr, f"Down: {len(total_count_down)}",
+                        config.COUNTER_POSITION_DOWN,
+                        getattr(cv2, config.COUNTER_FONT),
+                        config.COUNTER_SCALE,
+                        config.DOWN_COUNTER_COLOR,
+                        config.COUNTER_THICKNESS)
+
         frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
         frame_placeholder.image(frame_rgb, channels="RGB", use_column_width=True)
 
-        # Small delay to control frame rate
         time.sleep(1.0 / config.WEBCAM_FPS_LIMIT)
 
     cap.release()
     logger.info("Webcam stopped.")
 
-
-
-
-
 # ------------------------------------------------------------------
-# Streamlit UI (updated with input source selection)
+# Streamlit UI
 # ------------------------------------------------------------------
 def main():
     if "results" not in st.session_state:
@@ -598,10 +577,7 @@ def main():
 
     st.markdown('<h1 class="main-header">👥 Jail Reporter AI Platform</h1>', unsafe_allow_html=True)
 
-    # Sidebar configuration
     st.sidebar.header("⚙️ Configuration")
-
-    # Input source selection
     input_source = st.sidebar.radio("Input Source", ["Upload Video", "Live Camera"])
 
     mode = st.sidebar.selectbox(
@@ -614,7 +590,6 @@ def main():
     use_face = mode in [MODE_FACE, MODE_ALL]
     use_action = mode in [MODE_ACTION, MODE_ALL]
 
-    # Model settings
     st.sidebar.subheader("Model Settings")
     confidence_threshold = st.sidebar.slider(
         "Confidence Threshold",
@@ -622,13 +597,11 @@ def main():
         help="Minimum confidence for person detection"
     )
 
-    # Tracking settings
     if use_counting:
         st.sidebar.subheader("Tracking Settings")
         max_age = st.sidebar.slider("Max Age", 5, 50, config.MAX_AGE)
         min_hits = st.sidebar.slider("Min Hits", 1, 10, config.MIN_HITS)
 
-    # Face settings
     if use_face:
         st.sidebar.subheader("Face Module Settings")
         face_confidence = st.sidebar.slider(
@@ -640,7 +613,6 @@ def main():
         config.FACE_CONFIDENCE_THRESHOLD = face_confidence
         config.FACE_FRAME_INTERVAL = face_interval
 
-    # Action settings
     if use_action:
         st.sidebar.subheader("Action Recognition Settings")
         har_confidence = st.sidebar.slider(
@@ -652,7 +624,6 @@ def main():
         config.HAR_CONFIDENCE_THRESHOLD = har_confidence
         config.HAR_INFERENCE_INTERVAL = har_interval
 
-    # Counting line settings
     if use_counting:
         st.sidebar.subheader("Counting Line Settings")
         col1, col2 = st.sidebar.columns(2)
@@ -671,7 +642,6 @@ def main():
             down_y2 = st.number_input("Down Line Y2", value=config.LIMITS_DOWN[3])
         line_tolerance = st.sidebar.slider("Line Tolerance", 5, 50, config.LINE_TOLERANCE)
 
-    # Main area
     col1, col2 = st.columns([2, 1])
     with col1:
         if input_source == "Upload Video":
@@ -682,7 +652,6 @@ def main():
                 if st.button("🚀 Process Video"):
                     st.session_state.processing = True
 
-                    # Update config with UI values
                     config.CONFIDENCE_THRESHOLD = confidence_threshold
                     if use_counting:
                         config.MAX_AGE = max_age
@@ -700,7 +669,7 @@ def main():
                         st.success(message)
                     else:
                         st.error(message)
-        else:  # Live Camera
+        else:
             st.header("📸 Live Webcam Feed")
             st.write("Press the button to start live processing with the selected mode.")
             if st.button("▶️ Start Live Feed"):

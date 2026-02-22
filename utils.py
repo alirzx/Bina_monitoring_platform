@@ -111,7 +111,7 @@ def setup_video_writer(output_path, frame_width, frame_height, fps):
 
 import torch
 
-def get_device(device_setting='auto'):
+def get_device(device_setting='cuda'):
     """Return appropriate torch device string based on user setting."""
     if device_setting == 'auto':
         return 'cuda' if torch.cuda.is_available() else 'cpu'
