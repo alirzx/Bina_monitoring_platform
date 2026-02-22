@@ -47,10 +47,10 @@ TEXT_BACKGROUND_COLOR = (0, 0, 0)  # Black background
 # COUNTER_POSITION_DOWN = (50, 100)
 
 # Zone configuration (entry/exit counting zone)
-ZONE_X1 = 200
-ZONE_Y1 = 150
-ZONE_X2 = 600
-ZONE_Y2 = 450
+ZONE_X1 = 250
+ZONE_Y1 = 200
+ZONE_X2 = 1000
+ZONE_Y2 = 800
 
 # Display colors for zone and counters
 ZONE_COLOR = (0, 255, 255)      # Yellow (BGR)
@@ -58,7 +58,7 @@ ENTER_COUNTER_COLOR = (0, 255, 0)   # Green
 EXIT_COUNTER_COLOR = (0, 0, 255)    # Red
 COUNTER_POSITION_ENTER = (50, 50)    # Top-left for enter count
 COUNTER_POSITION_EXIT = (50, 100)    # For exit count
-COUNTER_FONT = cv2.FONT_HERSHEY_PLAIN
+COUNTER_FONT = "FONT_HERSHEY_PLAIN"
 COUNTER_SCALE = 2
 COUNTER_THICKNESS = 2
 
