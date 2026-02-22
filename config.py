@@ -1,6 +1,7 @@
 """
 Configuration file for people counting and tracking parameters.
 """
+import cv2 
 
 # Model configuration
 MODEL_PATH = "yolov8l.pt"
@@ -14,11 +15,11 @@ IOU_THRESHOLD = 0.3
 
 # Counting lines configuration (format: [x1, y1, x2, y2])
 # These coordinates define the counting lines in the video
-LIMITS_UP = [103, 161, 296, 161]
-LIMITS_DOWN = [527, 489, 735, 489]
+# LIMITS_UP = [103, 161, 296, 161]
+# LIMITS_DOWN = [527, 489, 735, 489]
 
 # Line detection tolerance (pixels)
-LINE_TOLERANCE = 15
+# LINE_TOLERANCE = 15
 
 # Video configuration
 INPUT_VIDEO_PATH = "people.mp4"
@@ -36,15 +37,30 @@ TEXT_THICKNESS = 2
 TEXT_COLOR = (255, 255, 255)  # White text
 TEXT_BACKGROUND_COLOR = (0, 0, 0)  # Black background
 
-# Counter display configuration
-COUNTER_FONT = "FONT_HERSHEY_PLAIN"
+# # Counter display configuration
+# COUNTER_FONT = "FONT_HERSHEY_PLAIN"
+# COUNTER_SCALE = 2
+# COUNTER_THICKNESS = 2
+# UP_COUNTER_COLOR = (0, 255, 0)  # Green
+# DOWN_COUNTER_COLOR = (0, 0, 255)  # Red
+# COUNTER_POSITION_UP = (50, 50)
+# COUNTER_POSITION_DOWN = (50, 100)
+
+# Zone configuration (entry/exit counting zone)
+ZONE_X1 = 200
+ZONE_Y1 = 150
+ZONE_X2 = 600
+ZONE_Y2 = 450
+
+# Display colors for zone and counters
+ZONE_COLOR = (0, 255, 255)      # Yellow (BGR)
+ENTER_COUNTER_COLOR = (0, 255, 0)   # Green
+EXIT_COUNTER_COLOR = (0, 0, 255)    # Red
+COUNTER_POSITION_ENTER = (50, 50)    # Top-left for enter count
+COUNTER_POSITION_EXIT = (50, 100)    # For exit count
+COUNTER_FONT = cv2.FONT_HERSHEY_PLAIN
 COUNTER_SCALE = 2
 COUNTER_THICKNESS = 2
-UP_COUNTER_COLOR = (0, 255, 0)  # Green
-DOWN_COUNTER_COLOR = (0, 0, 255)  # Red
-COUNTER_POSITION_UP = (50, 50)
-COUNTER_POSITION_DOWN = (50, 100)
-
 
 
 #face_module
