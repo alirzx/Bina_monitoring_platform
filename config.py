@@ -89,10 +89,10 @@ WEBCAM_FPS_LIMIT = 15            # max frames per second to process (to reduce l
 
 # Behavior analysis settings
 BEHAVIOR_ENABLED = False                     # Master switch
-BEHAVIOR_INTERVAL = 20                       # Frames between behavior evaluations
-BEHAVIOR_BUFFER_SIZE = 60                     # Frames to keep per track
+BEHAVIOR_INTERVAL = 15                       # Frames between behavior evaluations
+BEHAVIOR_BUFFER_SIZE = 30                     # Frames to keep per track
 BEHAVIOR_RULES_PATH = "rules.yaml"            # Path to rule definitions
-BEHAVIOR_CONFIDENCE_THRESHOLD = 0.5            # Min confidence for emotion/action to be considered
+BEHAVIOR_CONFIDENCE_THRESHOLD = 0.3            # Min confidence for emotion/action to be considered
 
 # Database
 DATABASE_PATH = "jail_reporter.db"
