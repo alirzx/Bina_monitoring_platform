@@ -1,0 +1,13 @@
+rules:
+  - name: "Fallen"
+    condition: "action == 'lying' and emotion in ['sad','fear']"
+    min_duration: 15
+    severity: 4
+  - name: "Aggressive"
+    condition: "emotion in ['angry','fear'] and action in ['fighting','punching','kicking']"
+    min_duration: 10
+    severity: 5
+  - name: "Loitering"
+    condition: "action == 'standing' and same_location > 200"
+    min_duration: 200
+    severity: 2
