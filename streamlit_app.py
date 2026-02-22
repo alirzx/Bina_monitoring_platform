@@ -1,5 +1,5 @@
 """
-Streamlit GUI for People Counter, Face Recognition, and Action Recognition
+Streamlit GUI for People Counter, Face Recognition, Action Recognition, and Behavior Analysis
 """
 
 import streamlit as st
@@ -30,6 +30,7 @@ import torch
 from face_pipeline.pipeline import FacePipeline
 from face_pipeline.face_config import FacePipelineConfig
 from action_recognition.har_module import HARModule
+from behavior import TrackBuffer, RuleEngine, BehaviorDB, IncidentDetector
 
 # ------------------------------------------------------------------
 # Logging configuration
@@ -110,6 +111,8 @@ if 'har_module' not in st.session_state:
     st.session_state.har_module = None
 if 'har_cache' not in st.session_state:
     st.session_state.har_cache = {}
+if 'behavior_enabled' not in st.session_state:
+    st.session_state.behavior_enabled = False
 
 # ------------------------------------------------------------------
 # YOLO model loader (cached)
@@ -158,13 +161,13 @@ def check_zone_entry_exit(track_inside, tid, center_x, center_y, zone, frame_idx
 # ------------------------------------------------------------------
 # Video file processing
 # ------------------------------------------------------------------
-def process_video(uploaded_file, mode):
+def process_video(uploaded_file, mode, use_behavior):
     use_counting = mode in [MODE_PEOPLE, MODE_ALL]
     use_face = mode in [MODE_FACE, MODE_ALL]
     use_action = mode in [MODE_ACTION, MODE_ALL]
 
     logger.info("=" * 60)
-    logger.info(f"Starting pipeline | mode={mode} | counting={use_counting} | face={use_face} | action={use_action}")
+    logger.info(f"Starting pipeline | mode={mode} | counting={use_counting} | face={use_face} | action={use_action} | behavior={use_behavior}")
     logger.info("=" * 60)
 
     fd, tmp_path = tempfile.mkstemp(suffix=".mp4")
@@ -178,8 +181,17 @@ def process_video(uploaded_file, mode):
     total_enter = []            # track IDs that have entered
     total_exit = []             # track IDs that have exited
 
+    # Behavior analysis state
+    track_buffer = None
+    rule_engine = None
+    db = None
+    incident_detector = None
+    video_id = None
+
     try:
-        # Initialize modules (same as before)
+        # ------------------------------------------------------------------
+        # Initialize modules
+        # ------------------------------------------------------------------
         if use_face:
             if "face_module" not in st.session_state or st.session_state.face_module is None:
                 logger.info("Initializing Face pipeline...")
@@ -216,6 +228,18 @@ def process_video(uploaded_file, mode):
             logger.info("HAR module ready")
             st.session_state.har_cache = {}
 
+        # Behavior modules
+        if use_behavior:
+            from behavior import TrackBuffer, RuleEngine, BehaviorDB, IncidentDetector
+            track_buffer = TrackBuffer(maxlen=config.BEHAVIOR_BUFFER_SIZE)
+            rule_engine = RuleEngine(config.BEHAVIOR_RULES_PATH)
+            db = BehaviorDB(config.DATABASE_PATH)
+            incident_detector = IncidentDetector()
+            logger.info("Behavior modules initialized")
+
+        # ------------------------------------------------------------------
+        # Setup: tracker, video capture, writer
+        # ------------------------------------------------------------------
         class_names = get_coco_class_names() if (use_counting or use_action) else []
         tracker = Sort(
             max_age=config.MAX_AGE,
@@ -235,6 +259,11 @@ def process_video(uploaded_file, mode):
         out = setup_video_writer(output_path, w, h, fps)
 
         logger.info(f"Video properties: {w}x{h}, {fps} fps, {total_frames} frames")
+
+        # Insert video record if behavior enabled
+        if db:
+            video_id = db.insert_video(uploaded_file.name, fps, w, h, total_frames / fps)
+            logger.info(f"Inserted video ID {video_id}")
 
         frame_idx = 0
         faces_per_frame = []
@@ -289,12 +318,17 @@ def process_video(uploaded_file, mode):
                         if exited and tid not in total_exit:
                             total_exit.append(tid)
 
+                # Process each track
                 for x1, y1, x2, y2, tid in tracks:
                     x1, y1, x2, y2 = map(int, (x1, y1, x2, y2))
                     roi_bgr = frame_bgr[y1:y2, x1:x2]
                     if roi_bgr.size == 0:
                         continue
 
+                    emotion_label = None
+                    action_label = None
+
+                    # Face processing
                     if use_face:
                         need_infer = (frame_idx % config.FACE_FRAME_INTERVAL == 0) or (tid not in st.session_state.face_cache)
                         if need_infer:
@@ -314,7 +348,10 @@ def process_video(uploaded_file, mode):
                         if face_info:
                             draw_face_info(frame_bgr, face_info, x1, y1)
                             faces_this_frame.append(face_info)
+                            if face_info.get('emotion'):
+                                emotion_label = face_info['emotion'].label
 
+                    # Action processing
                     if use_action:
                         need_infer = (frame_idx % config.HAR_INFERENCE_INTERVAL == 0) or (tid not in st.session_state.har_cache)
                         if need_infer:
@@ -328,6 +365,11 @@ def process_video(uploaded_file, mode):
                             action, conf, _ = action_info
                             draw_action_info(frame_bgr, action, conf, x1, y1)
                             actions_this_frame.append({"action": action, "confidence": conf, "track_id": tid})
+                            action_label = action
+
+                    # Update behavior buffer
+                    if track_buffer:
+                        track_buffer.add(tid, frame_idx, emotion=emotion_label, action=action_label)
 
                     draw_person_info(frame_bgr, (x1, y1, x2-x1, y2-y1), int(tid))
 
@@ -346,21 +388,35 @@ def process_video(uploaded_file, mode):
                         faces_this_frame.append(face_info)
                         logger.debug(f"FACE [frame {frame_idx}]: {f.identity or 'Unknown'} at {f.bbox}")
 
+            # ----- Behavior evaluation at interval -----
+            if track_buffer and frame_idx % config.BEHAVIOR_INTERVAL == 0:
+                for tid in track_buffer.all_tracks():
+                    buf = track_buffer.get(tid)
+                    if buf and len(buf) > 0:
+                        behaviors = rule_engine.evaluate(buf)
+                        for beh in behaviors:
+                            # Insert into database (if we have track_id from DB, we'd need track DB ID)
+                            # For now, we skip track insertion; can be added later.
+                            if db and video_id:
+                                # We need to associate behavior with track. We don't have a track DB id yet.
+                                # Option: create a tracks table entry lazily when first behavior occurs.
+                                # For simplicity, we'll skip track_id in behavior insertion for now.
+                                # db.insert_behavior(track_db_id, video_id, beh)
+                                pass
+                            incident_detector.update([beh], frame_idx, video_id, db)
+
             # ----- Draw zone and counters if counting is enabled -----
             if use_counting:
-                # Draw semi‑transparent zone rectangle
                 overlay = frame_bgr.copy()
                 cv2.rectangle(overlay,
                              (config.ZONE_X1, config.ZONE_Y1),
                              (config.ZONE_X2, config.ZONE_Y2),
                              config.ZONE_COLOR, -1)
                 cv2.addWeighted(overlay, 0.3, frame_bgr, 0.7, 0, frame_bgr)
-                # Draw zone border
                 cv2.rectangle(frame_bgr,
                              (config.ZONE_X1, config.ZONE_Y1),
                              (config.ZONE_X2, config.ZONE_Y2),
                              config.ZONE_COLOR, 2)
-                # Draw enter/exit counters
                 cv2.putText(frame_bgr, f"Enter: {len(total_enter)}",
                             config.COUNTER_POSITION_ENTER,
                             getattr(cv2, config.COUNTER_FONT),
@@ -403,21 +459,28 @@ def process_video(uploaded_file, mode):
         return None, str(e)
 
 # ------------------------------------------------------------------
-# Webcam processing
+# Webcam processing (simplified; behavior integration similar)
 # ------------------------------------------------------------------
-def process_webcam(mode):
+def process_webcam(mode, use_behavior):
     use_counting = mode in [MODE_PEOPLE, MODE_ALL]
     use_face = mode in [MODE_FACE, MODE_ALL]
     use_action = mode in [MODE_ACTION, MODE_ALL]
 
     logger.info("=" * 60)
-    logger.info(f"Starting WEBCAM pipeline | mode={mode} | counting={use_counting} | face={use_face} | action={use_action}")
+    logger.info(f"Starting WEBCAM pipeline | mode={mode} | counting={use_counting} | face={use_face} | action={use_action} | behavior={use_behavior}")
     logger.info("=" * 60)
 
     # Zone counting state
     track_inside = {}
     total_enter = []
     total_exit = []
+
+    # Behavior state
+    track_buffer = None
+    rule_engine = None
+    db = None
+    incident_detector = None
+    video_id = None
 
     # Ensure models are loaded
     if use_face and ("face_module" not in st.session_state or st.session_state.face_module is None):
@@ -447,6 +510,14 @@ def process_webcam(mode):
         logger.info("HAR module ready")
         st.session_state.har_cache = {}
 
+    if use_behavior:
+        from behavior import TrackBuffer, RuleEngine, BehaviorDB, IncidentDetector
+        track_buffer = TrackBuffer(maxlen=config.BEHAVIOR_BUFFER_SIZE)
+        rule_engine = RuleEngine(config.BEHAVIOR_RULES_PATH)
+        db = BehaviorDB(config.DATABASE_PATH)
+        incident_detector = IncidentDetector()
+        logger.info("Behavior modules initialized for webcam")
+
     cap = cv2.VideoCapture(config.CAMERA_INDEX)
     if not cap.isOpened():
         raise RuntimeError("Could not open webcam")
@@ -462,9 +533,11 @@ def process_webcam(mode):
     ) if (use_counting or use_action) else None
 
     frame_idx = 0
-
     frame_placeholder = st.empty()
     stop_button = st.button("⏹️ Stop Webcam")
+
+    # For webcam, we can't insert video record easily (no filename, duration unknown).
+    # We'll skip DB insertion for now.
 
     while not stop_button:
         ret, frame_bgr = cap.read()
@@ -508,6 +581,9 @@ def process_webcam(mode):
                 if roi_bgr.size == 0:
                     continue
 
+                emotion_label = None
+                action_label = None
+
                 if use_face:
                     need_infer = (frame_idx % config.FACE_FRAME_INTERVAL == 0) or (tid not in st.session_state.face_cache)
                     if need_infer:
@@ -524,6 +600,8 @@ def process_webcam(mode):
                     face_info = st.session_state.face_cache.get(tid)
                     if face_info:
                         draw_face_info(frame_bgr, face_info, x1, y1)
+                        if face_info.get('emotion'):
+                            emotion_label = face_info['emotion'].label
 
                 if use_action:
                     need_infer = (frame_idx % config.HAR_INFERENCE_INTERVAL == 0) or (tid not in st.session_state.har_cache)
@@ -536,6 +614,10 @@ def process_webcam(mode):
                     if action_info:
                         action, conf, _ = action_info
                         draw_action_info(frame_bgr, action, conf, x1, y1)
+                        action_label = action
+
+                if track_buffer:
+                    track_buffer.add(tid, frame_idx, emotion=emotion_label, action=action_label)
 
                 draw_person_info(frame_bgr, (x1, y1, x2-x1, y2-y1), int(tid))
 
@@ -551,6 +633,16 @@ def process_webcam(mode):
                         "emotion": getattr(f, "emotion", None)
                     }
                     draw_face_info(frame_bgr, face_info, offset_x=0, offset_y=0)
+
+        # ----- Behavior evaluation at interval -----
+        if track_buffer and frame_idx % config.BEHAVIOR_INTERVAL == 0:
+            for tid in track_buffer.all_tracks():
+                buf = track_buffer.get(tid)
+                if buf and len(buf) > 0:
+                    behaviors = rule_engine.evaluate(buf)
+                    for beh in behaviors:
+                        # For webcam, we don't have a video_id; we could still log incidents to console.
+                        incident_detector.update([beh], frame_idx, video_id=None, db=None)
 
         # ----- Draw zone and counters if counting is enabled -----
         if use_counting:
@@ -645,6 +737,9 @@ def main():
         config.HAR_CONFIDENCE_THRESHOLD = har_confidence
         config.HAR_INFERENCE_INTERVAL = har_interval
 
+    # Behavior checkbox
+    use_behavior = st.sidebar.checkbox("Enable Behavior Analysis", value=config.BEHAVIOR_ENABLED)
+
     if use_counting:
         st.sidebar.subheader("Counting Zone Settings")
         col1, col2 = st.sidebar.columns(2)
@@ -675,7 +770,7 @@ def main():
                         config.ZONE_Y2 = int(zone_y2)
 
                     with st.spinner("Processing video..."):
-                        results, message = process_video(uploaded_file, mode)
+                        results, message = process_video(uploaded_file, mode, use_behavior)
 
                     st.session_state.processing = False
                     st.session_state.results = results
@@ -690,7 +785,7 @@ def main():
             st.session_state.processed_filename = None
             if st.button("▶️ Start Live Feed"):
                 try:
-                    process_webcam(mode)
+                    process_webcam(mode, use_behavior)
                 except Exception as e:
                     st.error(f"Webcam error: {e}")
 
