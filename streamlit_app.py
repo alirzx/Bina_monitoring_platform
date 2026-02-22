@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 from ultralytics import YOLO
 from sort import Sort
+import time
 
 # Import utility functions
 from utils import (
@@ -406,6 +407,184 @@ def process_video(uploaded_file, mode):
     except Exception as e:
         logger.exception("Error during video processing")
         return None, str(e)
+    
+
+
+
+def process_webcam(mode):
+    """
+    Real‑time webcam processing with selected modules.
+    Yields annotated frames to be displayed in Streamlit.
+    """
+    use_counting = mode in [MODE_PEOPLE, MODE_ALL]
+    use_face = mode in [MODE_FACE, MODE_ALL]
+    use_action = mode in [MODE_ACTION, MODE_ALL]
+
+    logger.info("=" * 60)
+    logger.info(f"Starting WEBCAM pipeline | mode={mode} | counting={use_counting} | face={use_face} | action={use_action}")
+    logger.info("=" * 60)
+
+    # Ensure models are loaded (same as in process_video)
+    # Face pipeline
+    if use_face and ("face_module" not in st.session_state or st.session_state.face_module is None):
+        logger.info("Initializing Face pipeline for webcam...")
+        cfg = FacePipelineConfig()
+        cfg.use_cuda = (get_device(config.DEVICE) == 'cuda')
+        pipeline = FacePipeline(cfg)
+        from face_pipeline.recognition.database import load_face_database
+        pipeline.known_embeddings = load_face_database("face_db")
+        st.session_state.face_module = pipeline
+        logger.info("Face pipeline ready")
+        st.session_state.face_cache = {}
+
+    # YOLO
+    if (use_counting or use_action) and ("model" not in st.session_state or st.session_state.model is None):
+        st.session_state.model = load_model()
+        if st.session_state.model is None:
+            raise RuntimeError("YOLO model failed to load")
+        logger.info("YOLO model ready")
+
+    # HAR
+    if use_action and ("har_module" not in st.session_state or st.session_state.har_module is None):
+        logger.info("Initializing HAR module for webcam...")
+        st.session_state.har_module = HARModule(
+            model_name=config.HAR_MODEL_NAME,
+            device=get_device(config.DEVICE)
+        )
+        logger.info("HAR module ready")
+        st.session_state.har_cache = {}
+
+    # Open webcam
+    cap = cv2.VideoCapture(config.CAMERA_INDEX)
+    if not cap.isOpened():
+        raise RuntimeError("Could not open webcam")
+
+    # Set lower resolution for faster processing (optional)
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+
+    # Prepare tracker and class names
+    class_names = get_coco_class_names() if (use_counting or use_action) else []
+    tracker = Sort(
+        max_age=config.MAX_AGE,
+        min_hits=config.MIN_HITS,
+        iou_threshold=config.IOU_THRESHOLD
+    ) if (use_counting or use_action) else None
+
+    track_history = {}
+    total_count_up = []
+    total_count_down = []
+    frame_idx = 0
+
+    # Placeholder for video feed
+    frame_placeholder = st.empty()
+    stop_button = st.button("⏹️ Stop Webcam")
+
+    while not stop_button:
+        ret, frame_bgr = cap.read()
+        if not ret:
+            logger.error("Failed to grab frame")
+            break
+
+        frame_idx += 1
+        # Limit processing rate if needed
+        if frame_idx % 2 != 0:   # process every other frame to reduce load
+            # still display the original frame? We'll display the processed one only when we process.
+            # For simplicity, we'll process every frame and rely on FPS limit.
+            pass
+
+        # ----- Person Detection (if needed) -----
+        if use_counting or use_action:
+            detections = np.empty((0, 5))
+            results = st.session_state.model(frame_bgr, stream=True)
+            for r in results:
+                for box in r.boxes:
+                    x1, y1, x2, y2 = map(int, box.xyxy[0])
+                    conf = float(box.conf[0])
+                    cls = int(box.cls[0])
+                    if class_names[cls] == config.TARGET_CLASS and conf > config.CONFIDENCE_THRESHOLD:
+                        detections = np.vstack((detections, [x1, y1, x2, y2, conf]))
+
+            tracks = tracker.update(detections) if detections.size else []
+
+            # Counting logic
+            if use_counting:
+                for x1, y1, x2, y2, tid in tracks:
+                    x1, y1, x2, y2 = map(int, (x1, y1, x2, y2))
+                    if crosses_up_line(track_history, tid, y1, y2,
+                                       config.LIMITS_UP[1], config.LINE_TOLERANCE, frame_idx):
+                        total_count_up.append(tid)
+                    if crosses_down_line(track_history, tid, y1, y2,
+                                         config.LIMITS_DOWN[1], config.LINE_TOLERANCE, frame_idx):
+                        total_count_down.append(tid)
+
+            # Process each track
+            for x1, y1, x2, y2, tid in tracks:
+                x1, y1, x2, y2 = map(int, (x1, y1, x2, y2))
+                roi_bgr = frame_bgr[y1:y2, x1:x2]
+                if roi_bgr.size == 0:
+                    continue
+
+                # Face
+                if use_face:
+                    need_infer = (frame_idx % config.FACE_FRAME_INTERVAL == 0) or (tid not in st.session_state.face_cache)
+                    if need_infer:
+                        roi_rgb = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2RGB)
+                        face_results = st.session_state.face_module.process_frame(roi_rgb)
+                        if face_results:
+                            f = face_results[0]
+                            st.session_state.face_cache[tid] = {
+                                "bbox": [int(coord) for coord in f.bbox],
+                                "name": f.identity or "Unknown",
+                                "similarity": f.similarity,
+                                "emotion": getattr(f, "emotion", None),
+                            }
+                    face_info = st.session_state.face_cache.get(tid)
+                    if face_info:
+                        draw_face_info(frame_bgr, face_info, x1, y1)
+
+                # Action
+                if use_action:
+                    need_infer = (frame_idx % config.HAR_INFERENCE_INTERVAL == 0) or (tid not in st.session_state.har_cache)
+                    if need_infer:
+                        roi_rgb = cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2RGB)
+                        action, conf, _ = st.session_state.har_module.predict(roi_rgb)
+                        if conf >= config.HAR_CONFIDENCE_THRESHOLD:
+                            st.session_state.har_cache[tid] = (action, conf, frame_idx)
+                    action_info = st.session_state.har_cache.get(tid)
+                    if action_info:
+                        action, conf, _ = action_info
+                        draw_action_info(frame_bgr, action, conf, x1, y1)
+
+                # Draw person info always
+                draw_person_info(frame_bgr, (x1, y1, x2-x1, y2-y1), int(tid))
+
+        else:
+            # MODE_FACE only – detect faces on full frame
+            if mode == MODE_FACE:
+                frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+                face_results = st.session_state.face_module.process_frame(frame_rgb)
+                for f in face_results:
+                    face_info = {
+                        "bbox": [int(coord) for coord in f.bbox],
+                        "name": f.identity or "Unknown",
+                        "similarity": f.similarity,
+                        "emotion": getattr(f, "emotion", None)
+                    }
+                    draw_face_info(frame_bgr, face_info, offset_x=0, offset_y=0)
+
+        # Convert to RGB for display
+        frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+        frame_placeholder.image(frame_rgb, channels="RGB", use_column_width=True)
+
+        # Small delay to control frame rate
+        time.sleep(1.0 / config.WEBCAM_FPS_LIMIT)
+
+    cap.release()
+    logger.info("Webcam stopped.")
+
+
+
 
 # ------------------------------------------------------------------
 # Streamlit UI (unchanged except for a few minor improvements)
