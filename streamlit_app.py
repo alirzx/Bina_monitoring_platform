@@ -129,45 +129,17 @@ def load_model():
         return None
 
 # ------------------------------------------------------------------
-# Line‑crossing helpers
+# Zone entry/exit helper
 # ------------------------------------------------------------------
-# def crosses_up_line(track_history, tid, y1, y2, line_y, tol=10, frame_idx=None):
-#     center_y = (y1 + y2) // 2
-#     if tid not in track_history:
-#         track_history[tid] = []
-#     track_history[tid].append(center_y)
-#     if len(track_history[tid]) >= 2:
-#         if track_history[tid][-2] > line_y + tol and center_y <= line_y + tol:
-#             if frame_idx is not None:
-#                 logger.info(f"COUNT UP: track {tid} crossed upper line at frame {frame_idx}")
-#             return True
-#     return False
-
-# def crosses_down_line(track_history, tid, y1, y2, line_y, tol=10, frame_idx=None):
-#     center_y = (y1 + y2) // 2
-#     if tid not in track_history:
-#         track_history[tid] = []
-#     track_history[tid].append(center_y)
-#     if len(track_history[tid]) >= 2:
-#         if track_history[tid][-2] < line_y - tol and center_y >= line_y - tol:
-#             if frame_idx is not None:
-#                 logger.info(f"COUNT DOWN: track {tid} crossed lower line at frame {frame_idx}")
-#             return True
-#     return False
-
-
-
-# Maintain track entry/exit state
-track_inside_status = {}   # tid -> bool (True if inside zone in previous frame)
-
-def check_zone_entry_exit(tid, center_x, center_y, zone, frame_idx=None):
+def check_zone_entry_exit(track_inside, tid, center_x, center_y, zone, frame_idx=None):
     """
     Checks whether a track has entered or exited the zone.
+    track_inside: dict mapping track_id -> bool (previous inside status)
     zone: (x1, y1, x2, y2)
     Returns: (entered, exited) booleans.
     """
     inside = (zone[0] <= center_x <= zone[2] and zone[1] <= center_y <= zone[3])
-    prev_inside = track_inside_status.get(tid, False)
+    prev_inside = track_inside.get(tid, False)
 
     entered = False
     exited = False
@@ -180,7 +152,7 @@ def check_zone_entry_exit(tid, center_x, center_y, zone, frame_idx=None):
         if frame_idx:
             logger.info(f"EXIT: track {tid} exited zone at frame {frame_idx}")
 
-    track_inside_status[tid] = inside
+    track_inside[tid] = inside
     return entered, exited
 
 # ------------------------------------------------------------------
@@ -201,9 +173,10 @@ def process_video(uploaded_file, mode):
         f.write(uploaded_file.read())
     logger.info(f"Temporary video file created: {tmp_path}")
 
-    track_history = {}
-    total_count_up = []
-    total_count_down = []
+    # Zone counting state
+    track_inside = {}          # track_id -> inside status
+    total_enter = []            # track IDs that have entered
+    total_exit = []             # track IDs that have exited
 
     try:
         # Initialize modules (same as before)
@@ -300,15 +273,21 @@ def process_video(uploaded_file, mode):
                 tracks = tracker.update(detections) if detections.size else []
                 logger.debug(f"Frame {frame_idx}: {len(tracks)} active tracks")
 
+                # Zone counting
                 if use_counting:
                     for x1, y1, x2, y2, tid in tracks:
                         x1, y1, x2, y2 = map(int, (x1, y1, x2, y2))
-                        if crosses_up_line(track_history, tid, y1, y2,
-                                           config.LIMITS_UP[1], config.LINE_TOLERANCE, frame_idx):
-                            total_count_up.append(tid)
-                        if crosses_down_line(track_history, tid, y1, y2,
-                                             config.LIMITS_DOWN[1], config.LINE_TOLERANCE, frame_idx):
-                            total_count_down.append(tid)
+                        cx = (x1 + x2) // 2
+                        cy = (y1 + y2) // 2
+                        entered, exited = check_zone_entry_exit(
+                            track_inside, tid, cx, cy,
+                            (config.ZONE_X1, config.ZONE_Y1, config.ZONE_X2, config.ZONE_Y2),
+                            frame_idx
+                        )
+                        if entered and tid not in total_enter:
+                            total_enter.append(tid)
+                        if exited and tid not in total_exit:
+                            total_exit.append(tid)
 
                 for x1, y1, x2, y2, tid in tracks:
                     x1, y1, x2, y2 = map(int, (x1, y1, x2, y2))
@@ -367,29 +346,32 @@ def process_video(uploaded_file, mode):
                         faces_this_frame.append(face_info)
                         logger.debug(f"FACE [frame {frame_idx}]: {f.identity or 'Unknown'} at {f.bbox}")
 
-            # ----- Draw counting lines and counters if counting is enabled -----
+            # ----- Draw zone and counters if counting is enabled -----
             if use_counting:
-                # Draw counting lines
-                cv2.line(frame_bgr,
-                         (config.LIMITS_UP[0], config.LIMITS_UP[1]),
-                         (config.LIMITS_UP[2], config.LIMITS_UP[3]),
-                         config.CORNER_COLOR, 2)
-                cv2.line(frame_bgr,
-                         (config.LIMITS_DOWN[0], config.LIMITS_DOWN[1]),
-                         (config.LIMITS_DOWN[2], config.LIMITS_DOWN[3]),
-                         config.CORNER_COLOR, 2)
-                # Draw counter numbers
-                cv2.putText(frame_bgr, f"Up: {len(total_count_up)}",
-                            config.COUNTER_POSITION_UP,
+                # Draw semi‑transparent zone rectangle
+                overlay = frame_bgr.copy()
+                cv2.rectangle(overlay,
+                             (config.ZONE_X1, config.ZONE_Y1),
+                             (config.ZONE_X2, config.ZONE_Y2),
+                             config.ZONE_COLOR, -1)
+                cv2.addWeighted(overlay, 0.3, frame_bgr, 0.7, 0, frame_bgr)
+                # Draw zone border
+                cv2.rectangle(frame_bgr,
+                             (config.ZONE_X1, config.ZONE_Y1),
+                             (config.ZONE_X2, config.ZONE_Y2),
+                             config.ZONE_COLOR, 2)
+                # Draw enter/exit counters
+                cv2.putText(frame_bgr, f"Enter: {len(total_enter)}",
+                            config.COUNTER_POSITION_ENTER,
                             getattr(cv2, config.COUNTER_FONT),
                             config.COUNTER_SCALE,
-                            config.UP_COUNTER_COLOR,
+                            config.ENTER_COUNTER_COLOR,
                             config.COUNTER_THICKNESS)
-                cv2.putText(frame_bgr, f"Down: {len(total_count_down)}",
-                            config.COUNTER_POSITION_DOWN,
+                cv2.putText(frame_bgr, f"Exit: {len(total_exit)}",
+                            config.COUNTER_POSITION_EXIT,
                             getattr(cv2, config.COUNTER_FONT),
                             config.COUNTER_SCALE,
-                            config.DOWN_COUNTER_COLOR,
+                            config.EXIT_COUNTER_COLOR,
                             config.COUNTER_THICKNESS)
 
             faces_per_frame.append(faces_this_frame)
@@ -402,14 +384,14 @@ def process_video(uploaded_file, mode):
         cap.release()
         out.release()
         logger.info("Video processing finished successfully.")
-        logger.info(f"Summary: {len(total_count_up)} up crosses, {len(total_count_down)} down crosses, "
+        logger.info(f"Summary: {len(total_enter)} enters, {len(total_exit)} exits, "
                     f"{sum(len(f) for f in faces_per_frame)} faces, {sum(len(a) for a in actions_per_frame)} actions")
 
         return {
             "output_path": output_path,
             "total_frames": total_frames,
-            "count_up": len(total_count_up),
-            "count_down": len(total_count_down),
+            "enter_count": len(total_enter),
+            "exit_count": len(total_exit),
             "face_count": sum(len(f) for f in faces_per_frame),
             "action_count": sum(len(a) for a in actions_per_frame),
             "pipeline": mode,
@@ -432,7 +414,12 @@ def process_webcam(mode):
     logger.info(f"Starting WEBCAM pipeline | mode={mode} | counting={use_counting} | face={use_face} | action={use_action}")
     logger.info("=" * 60)
 
-    # Ensure models are loaded (same as in process_video)
+    # Zone counting state
+    track_inside = {}
+    total_enter = []
+    total_exit = []
+
+    # Ensure models are loaded
     if use_face and ("face_module" not in st.session_state or st.session_state.face_module is None):
         logger.info("Initializing Face pipeline for webcam...")
         cfg = FacePipelineConfig()
@@ -474,9 +461,6 @@ def process_webcam(mode):
         iou_threshold=config.IOU_THRESHOLD
     ) if (use_counting or use_action) else None
 
-    track_history = {}
-    total_count_up = []
-    total_count_down = []
     frame_idx = 0
 
     frame_placeholder = st.empty()
@@ -506,12 +490,17 @@ def process_webcam(mode):
             if use_counting:
                 for x1, y1, x2, y2, tid in tracks:
                     x1, y1, x2, y2 = map(int, (x1, y1, x2, y2))
-                    if crosses_up_line(track_history, tid, y1, y2,
-                                       config.LIMITS_UP[1], config.LINE_TOLERANCE, frame_idx):
-                        total_count_up.append(tid)
-                    if crosses_down_line(track_history, tid, y1, y2,
-                                         config.LIMITS_DOWN[1], config.LINE_TOLERANCE, frame_idx):
-                        total_count_down.append(tid)
+                    cx = (x1 + x2) // 2
+                    cy = (y1 + y2) // 2
+                    entered, exited = check_zone_entry_exit(
+                        track_inside, tid, cx, cy,
+                        (config.ZONE_X1, config.ZONE_Y1, config.ZONE_X2, config.ZONE_Y2),
+                        frame_idx
+                    )
+                    if entered and tid not in total_enter:
+                        total_enter.append(tid)
+                    if exited and tid not in total_exit:
+                        total_exit.append(tid)
 
             for x1, y1, x2, y2, tid in tracks:
                 x1, y1, x2, y2 = map(int, (x1, y1, x2, y2))
@@ -563,27 +552,29 @@ def process_webcam(mode):
                     }
                     draw_face_info(frame_bgr, face_info, offset_x=0, offset_y=0)
 
-        # ----- Draw counting lines and counters if counting is enabled -----
+        # ----- Draw zone and counters if counting is enabled -----
         if use_counting:
-            cv2.line(frame_bgr,
-                     (config.LIMITS_UP[0], config.LIMITS_UP[1]),
-                     (config.LIMITS_UP[2], config.LIMITS_UP[3]),
-                     config.CORNER_COLOR, 2)
-            cv2.line(frame_bgr,
-                     (config.LIMITS_DOWN[0], config.LIMITS_DOWN[1]),
-                     (config.LIMITS_DOWN[2], config.LIMITS_DOWN[3]),
-                     config.CORNER_COLOR, 2)
-            cv2.putText(frame_bgr, f"Up: {len(total_count_up)}",
-                        config.COUNTER_POSITION_UP,
+            overlay = frame_bgr.copy()
+            cv2.rectangle(overlay,
+                         (config.ZONE_X1, config.ZONE_Y1),
+                         (config.ZONE_X2, config.ZONE_Y2),
+                         config.ZONE_COLOR, -1)
+            cv2.addWeighted(overlay, 0.3, frame_bgr, 0.7, 0, frame_bgr)
+            cv2.rectangle(frame_bgr,
+                         (config.ZONE_X1, config.ZONE_Y1),
+                         (config.ZONE_X2, config.ZONE_Y2),
+                         config.ZONE_COLOR, 2)
+            cv2.putText(frame_bgr, f"Enter: {len(total_enter)}",
+                        config.COUNTER_POSITION_ENTER,
                         getattr(cv2, config.COUNTER_FONT),
                         config.COUNTER_SCALE,
-                        config.UP_COUNTER_COLOR,
+                        config.ENTER_COUNTER_COLOR,
                         config.COUNTER_THICKNESS)
-            cv2.putText(frame_bgr, f"Down: {len(total_count_down)}",
-                        config.COUNTER_POSITION_DOWN,
+            cv2.putText(frame_bgr, f"Exit: {len(total_exit)}",
+                        config.COUNTER_POSITION_EXIT,
                         getattr(cv2, config.COUNTER_FONT),
                         config.COUNTER_SCALE,
-                        config.DOWN_COUNTER_COLOR,
+                        config.EXIT_COUNTER_COLOR,
                         config.COUNTER_THICKNESS)
 
         frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
@@ -593,7 +584,6 @@ def process_webcam(mode):
 
     cap.release()
     logger.info("Webcam stopped.")
-
 
 # ------------------------------------------------------------------
 # Streamlit UI
@@ -656,22 +646,14 @@ def main():
         config.HAR_INFERENCE_INTERVAL = har_interval
 
     if use_counting:
-        st.sidebar.subheader("Counting Line Settings")
+        st.sidebar.subheader("Counting Zone Settings")
         col1, col2 = st.sidebar.columns(2)
         with col1:
-            up_x1 = st.number_input("Up Line X1", value=config.LIMITS_UP[0])
-            up_y1 = st.number_input("Up Line Y1", value=config.LIMITS_UP[1])
+            zone_x1 = st.number_input("Zone Left (X1)", value=config.ZONE_X1)
+            zone_y1 = st.number_input("Zone Top (Y1)", value=config.ZONE_Y1)
         with col2:
-            up_x2 = st.number_input("Up Line X2", value=config.LIMITS_UP[2])
-            up_y2 = st.number_input("Up Line Y2", value=config.LIMITS_UP[3])
-        col3, col4 = st.sidebar.columns(2)
-        with col3:
-            down_x1 = st.number_input("Down Line X1", value=config.LIMITS_DOWN[0])
-            down_y1 = st.number_input("Down Line Y1", value=config.LIMITS_DOWN[1])
-        with col4:
-            down_x2 = st.number_input("Down Line X2", value=config.LIMITS_DOWN[2])
-            down_y2 = st.number_input("Down Line Y2", value=config.LIMITS_DOWN[3])
-        line_tolerance = st.sidebar.slider("Line Tolerance", 5, 50, config.LINE_TOLERANCE)
+            zone_x2 = st.number_input("Zone Right (X2)", value=config.ZONE_X2)
+            zone_y2 = st.number_input("Zone Bottom (Y2)", value=config.ZONE_Y2)
 
     col1, col2 = st.columns([2, 1])
     with col1:
@@ -687,9 +669,10 @@ def main():
                     if use_counting:
                         config.MAX_AGE = max_age
                         config.MIN_HITS = min_hits
-                        config.LIMITS_UP = [int(up_x1), int(up_y1), int(up_x2), int(up_y2)]
-                        config.LIMITS_DOWN = [int(down_x1), int(down_y1), int(down_x2), int(down_y2)]
-                        config.LINE_TOLERANCE = line_tolerance
+                        config.ZONE_X1 = int(zone_x1)
+                        config.ZONE_Y1 = int(zone_y1)
+                        config.ZONE_X2 = int(zone_x2)
+                        config.ZONE_Y2 = int(zone_y2)
 
                     with st.spinner("Processing video..."):
                         results, message = process_video(uploaded_file, mode)
@@ -704,7 +687,6 @@ def main():
         else:
             st.header("📸 Live Webcam Feed")
             st.write("Press the button to start live processing with the selected mode.")
-            # Clear any previously stored filename when starting webcam
             st.session_state.processed_filename = None
             if st.button("▶️ Start Live Feed"):
                 try:
@@ -721,14 +703,13 @@ def main():
                 st.metric("Total Frames", results['total_frames'])
             with col_metric2:
                 if use_counting:
-                    st.metric("People Counted Up", results['count_up'])
-                    st.metric("People Counted Down", results['count_down'])
+                    st.metric("People Entered", results.get('enter_count', 0))
+                    st.metric("People Exited", results.get('exit_count', 0))
                 if use_face:
                     st.metric("Faces Detected", results.get('face_count', 0))
                 if use_action:
                     st.metric("Actions Detected", results.get('action_count', 0))
 
-            # Only show download button if a video was processed and we have the filename
             if (st.session_state.processed_filename and 
                 os.path.exists(results['output_path'])):
                 with open(results['output_path'], 'rb') as video_file:
