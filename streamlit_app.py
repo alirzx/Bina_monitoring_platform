@@ -131,29 +131,57 @@ def load_model():
 # ------------------------------------------------------------------
 # Line‑crossing helpers
 # ------------------------------------------------------------------
-def crosses_up_line(track_history, tid, y1, y2, line_y, tol=10, frame_idx=None):
-    center_y = (y1 + y2) // 2
-    if tid not in track_history:
-        track_history[tid] = []
-    track_history[tid].append(center_y)
-    if len(track_history[tid]) >= 2:
-        if track_history[tid][-2] > line_y + tol and center_y <= line_y + tol:
-            if frame_idx is not None:
-                logger.info(f"COUNT UP: track {tid} crossed upper line at frame {frame_idx}")
-            return True
-    return False
+# def crosses_up_line(track_history, tid, y1, y2, line_y, tol=10, frame_idx=None):
+#     center_y = (y1 + y2) // 2
+#     if tid not in track_history:
+#         track_history[tid] = []
+#     track_history[tid].append(center_y)
+#     if len(track_history[tid]) >= 2:
+#         if track_history[tid][-2] > line_y + tol and center_y <= line_y + tol:
+#             if frame_idx is not None:
+#                 logger.info(f"COUNT UP: track {tid} crossed upper line at frame {frame_idx}")
+#             return True
+#     return False
 
-def crosses_down_line(track_history, tid, y1, y2, line_y, tol=10, frame_idx=None):
-    center_y = (y1 + y2) // 2
-    if tid not in track_history:
-        track_history[tid] = []
-    track_history[tid].append(center_y)
-    if len(track_history[tid]) >= 2:
-        if track_history[tid][-2] < line_y - tol and center_y >= line_y - tol:
-            if frame_idx is not None:
-                logger.info(f"COUNT DOWN: track {tid} crossed lower line at frame {frame_idx}")
-            return True
-    return False
+# def crosses_down_line(track_history, tid, y1, y2, line_y, tol=10, frame_idx=None):
+#     center_y = (y1 + y2) // 2
+#     if tid not in track_history:
+#         track_history[tid] = []
+#     track_history[tid].append(center_y)
+#     if len(track_history[tid]) >= 2:
+#         if track_history[tid][-2] < line_y - tol and center_y >= line_y - tol:
+#             if frame_idx is not None:
+#                 logger.info(f"COUNT DOWN: track {tid} crossed lower line at frame {frame_idx}")
+#             return True
+#     return False
+
+
+
+# Maintain track entry/exit state
+track_inside_status = {}   # tid -> bool (True if inside zone in previous frame)
+
+def check_zone_entry_exit(tid, center_x, center_y, zone, frame_idx=None):
+    """
+    Checks whether a track has entered or exited the zone.
+    zone: (x1, y1, x2, y2)
+    Returns: (entered, exited) booleans.
+    """
+    inside = (zone[0] <= center_x <= zone[2] and zone[1] <= center_y <= zone[3])
+    prev_inside = track_inside_status.get(tid, False)
+
+    entered = False
+    exited = False
+    if inside and not prev_inside:
+        entered = True
+        if frame_idx:
+            logger.info(f"ENTER: track {tid} entered zone at frame {frame_idx}")
+    elif not inside and prev_inside:
+        exited = True
+        if frame_idx:
+            logger.info(f"EXIT: track {tid} exited zone at frame {frame_idx}")
+
+    track_inside_status[tid] = inside
+    return entered, exited
 
 # ------------------------------------------------------------------
 # Video file processing
